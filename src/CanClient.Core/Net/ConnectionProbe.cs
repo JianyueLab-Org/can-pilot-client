@@ -182,6 +182,9 @@ public static class ConnectionProbe
         }
         var endpoint = new IPEndPoint(address, port);
         using var udp = new UdpClient(address.AddressFamily);
+        // 先绑本地端口：收包线程比第一次发送先跑，Windows 上没绑定就 ReceiveAsync 会直接抛 InvalidOperationException
+        udp.Client.Bind(new IPEndPoint(
+            address.AddressFamily == AddressFamily.InterNetworkV6 ? IPAddress.IPv6Any : IPAddress.Any, 0));
         var sent = new Dictionary<ulong, long>();
         var samples = new List<double>();
         string? extra = null;
