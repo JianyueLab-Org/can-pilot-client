@@ -75,11 +75,27 @@ public static class ConnectionProbe
             jitter, error, extra);
     }
 
-    private static IPAddress PickAddress(string host, IpPreference preference, CancellationToken token)
+    /// <summary>
+    /// 选要测的地址：和真正连接一样走 <see cref="DualStack.Connect"/> 的回退顺序，用第一个连得上的；
+    /// 不然双栈服务器的首选地址不通时，这里会把实际能连上的服务器报成"不通"。全都连不上就退回计划里的第一个，
+    /// 让后面的测量照实报失败。
+    /// </summary>
+    private static IPAddress PickAddress(string host, int port, IpPreference preference, CancellationToken token)
     {
-        var plan = DualStack.Plan(DualStack.Resolve(host.Trim(), token), preference);
+        host = host.Trim();
+        var plan = DualStack.Plan(DualStack.Resolve(host, token), preference);
         if (plan.Addresses.Count == 0)
             throw new SocketException((int)SocketError.HostNotFound);
+        try
+        {
+            using var socket = DualStack.Connect(host, port, preference, null, token);
+            if (socket.RemoteEndPoint is IPEndPoint { Address: var address })
+                return address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+        }
+        catch (Exception e) when (e is SocketException or IOException or TimeoutException)
+        {
+            Log.Info($"{host}:{port} not reachable over any address: {e.Message}");
+        }
         return plan.Addresses[0];
     }
 
@@ -93,7 +109,7 @@ public static class ConnectionProbe
         IPAddress address;
         try
         {
-            address = await Task.Run(() => PickAddress(host, preference, token), token).ConfigureAwait(false);
+            address = await Task.Run(() => PickAddress(host, port, preference, token), token).ConfigureAwait(false);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
@@ -113,6 +129,7 @@ public static class ConnectionProbe
             {
                 await socket.ConnectAsync(endpoint, attempt.Token).ConfigureAwait(false);
                 samples.Add(clock.Elapsed.TotalMilliseconds);
+                try { socket.Shutdown(SocketShutdown.Both); } catch (SocketException) { }
             }
             catch (OperationCanceledException) when (!token.IsCancellationRequested)
             {
@@ -122,7 +139,6 @@ public static class ConnectionProbe
             {
                 error = e.Message;
             }
-            try { socket.Shutdown(SocketShutdown.Both); } catch (SocketException) { }
             if (i < count - 1)
                 await Task.Delay(300, token).ConfigureAwait(false);
         }
@@ -158,7 +174,7 @@ public static class ConnectionProbe
         IPAddress address;
         try
         {
-            address = await Task.Run(() => PickAddress(host, preference, token), token).ConfigureAwait(false);
+            address = await Task.Run(() => PickAddress(host, port, preference, token), token).ConfigureAwait(false);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {

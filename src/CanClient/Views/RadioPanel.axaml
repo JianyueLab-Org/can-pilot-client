@@ -14,7 +14,7 @@
             Classes.active="{Binding IsTransmitting}"
             Classes.off="{Binding !IsTransmitEnabled}"
             Cursor="Hand"
-            Tapped="OnTransmitTapped"
+            PointerPressed="OnTransmitPressed"
             ToolTip.Tip="{Binding TransmitTip}">
       <TextBlock Text="TX" />
     </Border>
@@ -23,7 +23,7 @@
             Classes.active="{Binding IsReceiving}"
             Classes.off="{Binding !IsReceiveEnabled}"
             Cursor="Hand"
-            Tapped="OnReceiveTapped"
+            PointerPressed="OnReceivePressed"
             ToolTip.Tip="{Binding ReceiveTip}">
       <TextBlock Text="RX" />
     </Border>

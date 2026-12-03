@@ -8,9 +8,20 @@ public partial class RadioPanel : UserControl
 {
     public RadioPanel() => InitializeComponent();
 
-    private void OnTransmitTapped(object? sender, TappedEventArgs e) =>
+    // 灯在可拖动的工具栏里：按下就处理并标记 Handled，免得冒泡到工具栏开始拖窗口
+    private void OnTransmitPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+            return;
+        e.Handled = true;
         (DataContext as RadioViewModel)?.SelectTransmitCommand.Execute(null);
+    }
 
-    private void OnReceiveTapped(object? sender, TappedEventArgs e) =>
+    private void OnReceivePressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+            return;
+        e.Handled = true;
         (DataContext as RadioViewModel)?.ToggleReceiveCommand.Execute(null);
+    }
 }
