@@ -44,6 +44,7 @@ public partial class SettingsWindow : Window
     private static Control CreatePanel(string tag) => tag switch
     {
         "Network" => new NetworkPage(),
+        "ConnectionQuality" => new ConnectionQualityPage(),
         "Notifications" => new NotificationsPage(),
         "Fonts" => new FontsPage(),
         "Audio" => new AudioPage(),

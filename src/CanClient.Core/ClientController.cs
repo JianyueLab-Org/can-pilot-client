@@ -82,6 +82,14 @@ public sealed class ClientController : IDisposable
     private string _typeCode = "";
     private bool _simWasLost;
 
+    // 在客户端上点选的 TX / RX。先发事件给模拟器；机模没把音频面板接到这些变量上时事件没效果，
+    // 就由客户端记住这个选择，直到模拟器自己回报的值变了（说明有人在座舱里动了面板）再以模拟器为准。
+    private readonly object _radioLock = new();
+    private int? _txOverride;
+    private int _txOverrideBase;
+    private readonly bool?[] _rxOverride = new bool?[2];
+    private readonly bool[] _rxOverrideBase = new bool[2];
+
     public ClientController(AppSettings settings)
     {
         Settings = settings;
@@ -402,7 +410,73 @@ public sealed class ClientController : IDisposable
         }
         if (snapshot.OnGround && snapshot.Groundspeed < 1)
             _autoModeCDone = false;
-        return snapshot with { TransponderMode = _modeC ? TransponderMode.ModeC : TransponderMode.Standby };
+        return ApplyRadioOverrides(snapshot) with { TransponderMode = _modeC ? TransponderMode.ModeC : TransponderMode.Standby };
+    }
+
+    private OwnAircraftState ApplyRadioOverrides(OwnAircraftState raw)
+    {
+        lock (_radioLock)
+        {
+            var state = raw;
+            if (_txOverride is { } tx)
+            {
+                if (raw.TransmitRadio == _txOverrideBase && raw.TransmitRadio != tx)
+                    state = state with { TransmitRadio = tx };
+                else
+                    _txOverride = null;
+            }
+            for (var i = 0; i < 2; i++)
+            {
+                if (_rxOverride[i] is not { } rx)
+                    continue;
+                var simRx = i == 0 ? raw.Com1Receiving : raw.Com2Receiving;
+                if (simRx == _rxOverrideBase[i] && simRx != rx)
+                    state = i == 0 ? state with { Com1Receiving = rx } : state with { Com2Receiving = rx };
+                else
+                    _rxOverride[i] = null;
+            }
+            return state;
+        }
+    }
+
+    /// <summary>界面上点了某个电台的 TX：在模拟器里选它发话。</summary>
+    public string? SelectTransmitRadio(int radio)
+    {
+        if (radio is not (1 or 2))
+            return "只有 COM1 和 COM2。";
+        if (_observer)
+            return "观察员模式固定用 COM1 发话。";
+        if (Sim.Snapshot() is not { } raw)
+            return "没有连上模拟器。";
+        Sim.SelectTransmit(radio);
+        lock (_radioLock)
+        {
+            _txOverride = radio;
+            _txOverrideBase = raw.TransmitRadio;
+        }
+        return null;   // 下一拍（0.2 秒内）生效
+    }
+
+    /// <summary>界面上点了某个电台的 RX：在模拟器里开 / 关它的接收。发话电台不能关接收。</summary>
+    public string? ToggleReceive(int radio)
+    {
+        if (radio is not (1 or 2))
+            return "只有 COM1 和 COM2。";
+        if (_observer)
+            return "观察员模式只有 COM1。";
+        if (Sim.Snapshot() is not { } raw)
+            return "没有连上模拟器。";
+        var current = Own ?? raw;
+        var on = !(radio == 1 ? current.Com1Receiving : current.Com2Receiving);
+        if (!on && current.TransmitRadio == radio)
+            return $"COM{radio} 是发话电台，不能关掉它的接收。";
+        Sim.SelectReceive(radio, on);
+        lock (_radioLock)
+        {
+            _rxOverride[radio - 1] = on;
+            _rxOverrideBase[radio - 1] = radio == 1 ? raw.Com1Receiving : raw.Com2Receiving;
+        }
+        return null;   // 下一拍（0.2 秒内）生效
     }
 
     private void SetModeCInternal(bool value)
@@ -437,8 +511,13 @@ public sealed class ClientController : IDisposable
     private void SyncVoiceRadios()
     {
         var own = Own;
-        Voice?.SetRadios(CurrentFrequency(), _observer || (own?.Com1Receiving ?? false),
+        var voice = Voice;
+        if (voice is null)
+            return;
+        voice.SetRadios(CurrentFrequency(), _observer || (own?.Com1Receiving ?? false),
             own is { Com2Power: true } ? own.Com2 : null, own?.Com2Receiving ?? false, TransmitRadio);
+        var follow = Settings.FollowSimComVolume && !_observer;
+        voice.SetRadioVolumes(follow ? own?.Com1Volume : null, follow ? own?.Com2Volume : null);
     }
 
     private void Tick()
@@ -687,15 +766,19 @@ public sealed class ClientController : IDisposable
         });
     }
 
-    /// <summary>发到 COM1 频率上（主消息页的输入）。返回错误说明，成功返回 null。</summary>
+    /// <summary>发到当前发话电台（COM1 或 COM2）的频率上（主消息页的输入）。返回错误说明，成功返回 null。</summary>
     public string? SendRadioText(string text)
     {
         var (recipient, body) = FsdProtocol.ParseDotCommand(text);
         if (recipient is not null)
             return SendText(recipient, body, wallop: true);
-        if (Own?.Com1 is not { } com1)
-            return "读不到 COM1 频率，消息没有发出去。";
-        return SendText(FsdProtocol.FrequencyRecipient(com1), body);
+        var radio = TransmitRadio;
+        if (radio == 0)
+            return "模拟器里没有选择发话电台（COM1 / COM2），消息没有发出去。";
+        var frequency = radio == 2 ? Own?.Com2 : Own?.Com1;
+        if (frequency is not { } tuned)
+            return $"读不到 COM{radio} 频率，消息没有发出去。";
+        return SendText(FsdProtocol.FrequencyRecipient(tuned), body);
     }
 
     public string? SendText(string recipient, string body, bool wallop = false)

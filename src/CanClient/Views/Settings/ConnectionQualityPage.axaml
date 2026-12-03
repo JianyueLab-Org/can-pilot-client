@@ -1,0 +1,39 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:CanClient.ViewModels"
+             x:Class="CanClient.Views.Settings.ConnectionQualityPage"
+             x:DataType="vm:SettingsViewModel">
+  <!-- 连接质量：FSD 量 TCP 握手，语音量 Mumble UDP ping（往返 / 抖动 / 丢包）和 TCP 握手。用“网络”页当前填写的服务器。 -->
+  <StackPanel Spacing="6">
+    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding ProbeStatus}" />
+    <Button Content="{Binding ProbeButtonText}" Command="{Binding RunProbeCommand}" HorizontalAlignment="Left" />
+
+    <Grid ColumnDefinitions="*,*" ColumnSpacing="{DynamicResource Space.Md}" Margin="0,6,0,0">
+      <Border Padding="10,8" CornerRadius="2" Background="{DynamicResource Brush.Bg.Control}"
+              BorderBrush="{DynamicResource Brush.Border}" BorderThickness="1">
+        <StackPanel>
+          <TextBlock Classes="label" Margin="0" Text="FSD" />
+          <TextBlock FontSize="20" FontWeight="SemiBold" Text="{Binding ProbeFsdGrade}" />
+        </StackPanel>
+      </Border>
+      <Border Grid.Column="1" Padding="10,8" CornerRadius="2" Background="{DynamicResource Brush.Bg.Control}"
+              BorderBrush="{DynamicResource Brush.Border}" BorderThickness="1">
+        <StackPanel>
+          <TextBlock Classes="label" Margin="0" Text="语音" />
+          <TextBlock FontSize="20" FontWeight="SemiBold" Text="{Binding ProbeVoiceGrade}" />
+        </StackPanel>
+      </Border>
+    </Grid>
+
+    <SelectableTextBlock Classes="mono" FontSize="12" TextWrapping="Wrap" Text="{Binding ProbeFsd}"
+                         IsVisible="{Binding ProbeFsd, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+    <SelectableTextBlock Classes="mono" FontSize="12" TextWrapping="Wrap" Text="{Binding ProbeVoiceUdp}"
+                         IsVisible="{Binding ProbeVoiceUdp, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+    <SelectableTextBlock Classes="mono" FontSize="12" TextWrapping="Wrap" Text="{Binding ProbeVoiceTcp}"
+                         IsVisible="{Binding ProbeVoiceTcp, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding ProbeLive}" Margin="0,4,0,0"
+               IsVisible="{Binding ProbeLive, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+    <TextBlock Classes="caption" TextWrapping="Wrap" Margin="0,4,0,0"
+               Text="FSD 没有不登录就能用的 ping，这里量的是建立 TCP 连接的时间。语音通话走 UDP；UDP 不通时会退到 TCP 隧道，延迟更高。" />
+  </StackPanel>
+</UserControl>

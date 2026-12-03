@@ -23,8 +23,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     public MainWindowViewModel(ClientController controller)
     {
         _controller = controller;
-        Com1 = new RadioViewModel("COM1", "---.---");
-        Com2 = new RadioViewModel("COM2", "---.---") { IsTransmitEnabled = false };
+        Com1 = new RadioViewModel("COM1", "---.---", 1, controller.SelectTransmitRadio, controller.ToggleReceive, AddError);
+        Com2 = new RadioViewModel("COM2", "---.---", 2, controller.SelectTransmitRadio, controller.ToggleReceive, AddError)
+            { IsTransmitEnabled = false };
 
         foreach (var name in ControllerGroup.Names)
             ControllerGroups.Add(new ControllerGroup(name));
@@ -242,14 +243,26 @@ public sealed partial class MainWindowViewModel : ViewModelBase
             else
                 Com1.Frequency = _controller.Settings.ObserverFrequency;
             Com2.Frequency = "---.---";
+            Com1.VolumeText = Com2.VolumeText = "";
+            Com1.IsReceiveEnabled = true;
+            Com2.IsReceiveEnabled = !_controller.IsObserver;
             return;
         }
         Com1.Frequency = _controller.IsObserver && Observer.ParseFrequency(_controller.Settings.ObserverFrequency) is { } manual
             ? manual.ToString("F3")
             : state.Com1?.ToString("F3") ?? "---.---";
         Com2.Frequency = state.Com2?.ToString("F3") ?? "---.---";
+        // 发话电台一定在接收（真实音频面板就是这样联动的），灯也这样显示
+        var tx = _controller.TransmitRadio;
+        Com1.IsReceiveEnabled = state.Com1Receiving || tx == 1;
+        Com2.IsReceiveEnabled = state.Com2Receiving || tx == 2;
+        Com1.VolumeText = VolumeText(state.Com1Volume);
+        Com2.VolumeText = VolumeText(state.Com2Volume);
         TransponderCode = state.Squawk.ToString("D4");
     }
+
+    private string VolumeText(double? volume) =>
+        volume is { } v && _controller.Settings.FollowSimComVolume ? $"{Math.Round(v * 100):0}%" : "";
 
     private void UpdateTransmitIndicators(bool transmitting)
     {
@@ -316,6 +329,18 @@ public sealed partial class MainWindowViewModel : ViewModelBase
             AddError(problem);
         else
             AddSystem($"COM1 已调谐至 {station.Frequency}（{station.Callsign}）");
+    }
+
+    [RelayCommand]
+    private void TuneCom2(ControllerStation? station)
+    {
+        if (station is null)
+            return;
+        var problem = _controller.TuneCom(2, station.Frequency);
+        if (problem is not null)
+            AddError(problem);
+        else
+            AddSystem($"COM2 已调谐至 {station.Frequency}（{station.Callsign}）");
     }
 
     [RelayCommand]

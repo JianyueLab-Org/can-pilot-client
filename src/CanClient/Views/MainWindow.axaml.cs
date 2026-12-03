@@ -262,6 +262,12 @@ public partial class MainWindow : Window
             Vm.TuneCom1Command.Execute(station);
     }
 
+    private void OnStationTuneCom2Click(object? sender, RoutedEventArgs e)
+    {
+        if ((sender as Control)?.DataContext is ControllerStation station)
+            Vm.TuneCom2Command.Execute(station);
+    }
+
     private void OnStationAtisClick(object? sender, RoutedEventArgs e)
     {
         if ((sender as Control)?.DataContext is ControllerStation station)

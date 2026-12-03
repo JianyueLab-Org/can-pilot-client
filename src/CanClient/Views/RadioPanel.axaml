@@ -3,21 +3,28 @@
              xmlns:vm="using:CanClient.ViewModels"
              x:Class="CanClient.Views.RadioPanel"
              x:DataType="vm:RadioViewModel">
-  <!-- 对应 vPilot RadioPanel：COM 名称、频率、TX/RX 指示灯 -->
-  <Grid ColumnDefinitions="40,*,Auto,Auto" ColumnSpacing="4" Height="18">
+  <!-- 对应 vPilot RadioPanel：COM 名称、频率、机模音量、TX/RX 指示灯（点击可在模拟器里切换） -->
+  <Grid ColumnDefinitions="40,*,32,Auto,Auto" ColumnSpacing="4" Height="18">
     <TextBlock Classes="caption mono" Text="{Binding Name}" VerticalAlignment="Center" />
     <TextBlock Grid.Column="1" Classes="frequency" Text="{Binding Frequency}" VerticalAlignment="Center" />
-    <Border Grid.Column="2"
+    <TextBlock Grid.Column="2" Classes="caption mono" Text="{Binding VolumeText}" VerticalAlignment="Center"
+               HorizontalAlignment="Right" ToolTip.Tip="模拟器里这一路的音量" />
+    <Border Grid.Column="3"
             Classes="indicator tx"
             Classes.active="{Binding IsTransmitting}"
             Classes.off="{Binding !IsTransmitEnabled}"
-            ToolTip.Tip="发射">
+            Cursor="Hand"
+            Tapped="OnTransmitTapped"
+            ToolTip.Tip="{Binding TransmitTip}">
       <TextBlock Text="TX" />
     </Border>
-    <Border Grid.Column="3"
+    <Border Grid.Column="4"
             Classes="indicator rx"
             Classes.active="{Binding IsReceiving}"
-            ToolTip.Tip="接收">
+            Classes.off="{Binding !IsReceiveEnabled}"
+            Cursor="Hand"
+            Tapped="OnReceiveTapped"
+            ToolTip.Tip="{Binding ReceiveTip}">
       <TextBlock Text="RX" />
     </Border>
   </Grid>

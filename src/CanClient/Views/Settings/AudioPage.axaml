@@ -17,6 +17,9 @@
     <CheckBox Content="距离音频范围（同频远处的人自动静音）" IsChecked="{Binding RangeAudio}" Margin="0,4,0,0" />
     <TextBlock Classes="caption" TextWrapping="Wrap"
                Text="飞行员 200 nm；TWR 及以下 100 nm、APP 300 nm、CTR 600 nm、FSS 2000 nm；管制员之间不限距离。" />
+    <CheckBox Content="接收音量跟随模拟器里的 COM1 / COM2 音量旋钮" IsChecked="{Binding FollowSimComVolume}" Margin="0,4,0,0" />
+    <TextBlock Classes="caption" TextWrapping="Wrap"
+               Text="读取机模里每个电台的音量（MSFS 的 COM VOLUME、X-Plane 的 audio_volume_com1/2），主界面频率旁显示百分比。机模没接这个旋钮时按满音量。FSX / P3D 不支持。" />
 
     <Grid ColumnDefinitions="72,*,32" RowDefinitions="Auto,Auto" Margin="0,6,0,0">
       <TextBlock Classes="muted" Text="输出音量" VerticalAlignment="Center" />

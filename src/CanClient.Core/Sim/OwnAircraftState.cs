@@ -50,6 +50,9 @@ public sealed record OwnAircraftState
     public bool Com2Power { get; init; } = true;
     public bool Com2Receiving { get; init; } = true;
     public int TransmitRadio { get; init; } = 1;
+    /// <summary>机模里 COM1 / COM2 的音量旋钮（0..1）。机模没接这个变量时为 null，按满音量处理。</summary>
+    public double? Com1Volume { get; init; }
+    public double? Com2Volume { get; init; }
     public bool OnGround { get; init; }
     public double VelocityEast { get; init; }
     public double VelocityUp { get; init; }
