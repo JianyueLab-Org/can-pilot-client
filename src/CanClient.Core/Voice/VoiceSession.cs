@@ -79,6 +79,9 @@ public sealed class VoiceSession : IDisposable
     private bool _com1Receive = true;
     private bool _com2Receive;
     private int _transmitRadio = 1;
+    // 机模里两个电台的音量旋钮（0..1），接收到的语音按所在电台的音量缩放
+    private double _com1Volume = 1.0;
+    private double _com2Volume = 1.0;
     private readonly long[] _radioLastRx = new long[2];
     private readonly bool[] _radioReceiving = new bool[2];
 
@@ -446,12 +449,18 @@ public sealed class VoiceSession : IDisposable
         SetRadios(frequency, true, null, false, 1);
     }
 
-    /// <summary>一次同步两个电台和互斥的 TX 选择。无 TX 时保留接收，禁止发话。</summary>
+    /// <summary>
+    /// 一次同步两个电台和互斥的 TX 选择。无 TX 时保留接收，禁止发话。
+    /// 选为发话的电台一定也在接收：真实音频面板选 MIC 时会连带选上这一路的接收，
+    /// 很多机模却只改 COM TRANSMIT 不改 COM RECEIVE，不补上的话切到 COM2 发话就听不到 COM2 了。
+    /// </summary>
     public void SetRadios(double? com1, bool receive1, double? com2, bool receive2, int transmitRadio)
     {
         com1 = Sim.SimConnection.Frequency(com1);
         com2 = Sim.SimConnection.Frequency(com2);
         transmitRadio = transmitRadio is 1 or 2 ? transmitRadio : 0;
+        receive1 |= transmitRadio == 1;
+        receive2 |= transmitRadio == 2;
         lock (_listenerLock)
         {
             if (_com1 == com1 && _com2 == com2 && _com1Receive == receive1 &&
@@ -471,6 +480,20 @@ public sealed class VoiceSession : IDisposable
         }
         _channelWanted.Set();
     }
+
+    /// <summary>两个电台的音量（0..1），null 当满音量。只影响接收到的语音，不影响提示音。</summary>
+    public void SetRadioVolumes(double? com1, double? com2)
+    {
+        lock (_listenerLock)
+        {
+            _com1Volume = Math.Clamp(com1 ?? 1.0, 0.0, 1.0);
+            _com2Volume = Math.Clamp(com2 ?? 1.0, 0.0, 1.0);
+        }
+    }
+
+    /// <summary>某一帧语音该用多大音量：两个电台都在收这一路时取大的那个。</summary>
+    internal static double ReceiveGain(bool com1, double volume1, bool com2, double volume2) =>
+        Math.Max(com1 ? volume1 : 0.0, com2 ? volume2 : 0.0);
 
     /// <summary>
     /// 监听频道只挂已经存在的。频道还没有就先不听，等别人进来建好了（新频道一出现就会唤醒循环）再挂上。
@@ -788,6 +811,7 @@ public sealed class VoiceSession : IDisposable
         if (connection.User(session)?.Name is { } cid && _rangePolicy.TryGetValue(cid, out var allow) && !allow)
             return;
         bool com1, com2;
+        double gain;
         lock (_listenerLock)
         {
             // Mumble 服务器已经按频道和 listener 权限过滤了下发的语音。不要再用本地
@@ -797,6 +821,7 @@ public sealed class VoiceSession : IDisposable
             var channel = context == 3 ? _pendingListener : Frequency;
             com1 = _com1Receive && _com1 is not null && channel == _com1;
             com2 = _com2Receive && _com2 is not null && channel == _com2;
+            gain = ReceiveGain(com1, _com1Volume, com2, _com2Volume);
         }
         if (!com1 && !com2)
             return;
@@ -829,12 +854,22 @@ public sealed class VoiceSession : IDisposable
                 Log.Debug("receiving audio");
                 ReceivingChanged?.Invoke(true);
             }
+            if (gain <= 0.0)
+                return;   // 机模里把这个电台的音量拧到底了：照样亮 RX 灯，但不出声
+            if (gain < 0.999)
+                Scale(pcm.AsSpan(0, samples), gain);
             _audio.Play(session, pcm.AsSpan(0, samples));
         }
         catch (Exception e)
         {
             Log.Warning($"failed to play the received audio: {e.Message}");
         }
+    }
+
+    internal static void Scale(Span<short> pcm, double gain)
+    {
+        for (var i = 0; i < pcm.Length; i++)
+            pcm[i] = (short)Math.Round(pcm[i] * gain);
     }
 
     private void RxLoop()

@@ -30,9 +30,13 @@ public sealed class SimConnection : IDisposable
     private const uint EventCom2SetHz = 101;
     private const uint EventXpndrSet = 102;
     private const uint EventTransponderStateSet = 103;
+    private const uint EventCom1TransmitSelect = 104;
+    private const uint EventCom2TransmitSelect = 105;
+    private const uint EventCom1ReceiveSelect = 106;
+    private const uint EventCom2ReceiveSelect = 107;
 
     /// <summary>MSFS 才有的字段，FSX / P3D 不读（vPilot 也只在 MSFS 上读应答机状态和 IDENT）。</summary>
-    private static readonly HashSet<string> MsfsOnlyFields = ["xpdr", "ident"];
+    private static readonly HashSet<string> MsfsOnlyFields = ["xpdr", "ident", "com1vol", "com2vol"];
 
     // 老模拟器连接意外连到 MSFS 时，隔这么久再试（MSFS 由原生连接负责）
     private static readonly TimeSpan WrongSimulatorBackoff = TimeSpan.FromSeconds(60);
@@ -64,6 +68,8 @@ public sealed class SimConnection : IDisposable
         ("com2tx", "COM TRANSMIT:2", "bool"),
         ("com2power", "COM STATUS:2", "enum"),
         ("com2rx", "COM RECEIVE:2", "bool"),
+        ("com1vol", "COM VOLUME:1", "percent"),
+        ("com2vol", "COM VOLUME:2", "percent"),
         ("ground", "SIM ON GROUND", "bool"),
         ("engine", "GENERAL ENG COMBUSTION:1", "bool"),
         ("gear", "GEAR HANDLE POSITION", "bool"),
@@ -271,6 +277,13 @@ public sealed class SimConnection : IDisposable
         Call(h => SimConnect_MapClientEventToSimEvent(h, EventXpndrSet, "XPNDR_SET"));
         if (!Legacy)
             Call(h => SimConnect_MapClientEventToSimEvent(h, EventTransponderStateSet, "XPNDR_STATE_SET"));
+        Call(h => SimConnect_MapClientEventToSimEvent(h, EventCom1TransmitSelect, "COM1_TRANSMIT_SELECT"));
+        Call(h => SimConnect_MapClientEventToSimEvent(h, EventCom2TransmitSelect, "COM2_TRANSMIT_SELECT"));
+        if (!Legacy)
+        {
+            Call(h => SimConnect_MapClientEventToSimEvent(h, EventCom1ReceiveSelect, "COM1_RECEIVE_SELECT"));
+            Call(h => SimConnect_MapClientEventToSimEvent(h, EventCom2ReceiveSelect, "COM2_RECEIVE_SELECT"));
+        }
     }
 
     private void DefineOwnAircraft()
@@ -587,6 +600,8 @@ public sealed class SimConnection : IDisposable
             Com2Power = Get("com2power") == 0,
             Com2Receiving = legacy || Get("com2rx", 1) != 0,
             TransmitRadio = SelectTransmitRadio(Get("com1tx", 1) != 0, Get("com2tx") != 0),
+            Com1Volume = Volume(Maybe("com1vol") / 100),
+            Com2Volume = Volume(Maybe("com2vol") / 100),
             OnGround = onGround,
             VelocityEast = Get("vx"),
             VelocityUp = Get("vy"),
@@ -609,6 +624,10 @@ public sealed class SimConnection : IDisposable
 
     /// <summary>TX 始终互斥。机模短暂同时回报两个 TX 时优先 COM1；都关闭就禁止发送。</summary>
     public static int SelectTransmitRadio(bool com1, bool com2) => com1 ? 1 : com2 ? 2 : 0;
+
+    /// <summary>音量旋钮（0..1）。读不到或不是数就当没有（按满音量）。</summary>
+    public static double? Volume(double? raw) =>
+        raw is { } value && double.IsFinite(value) ? Math.Clamp(value, 0.0, 1.0) : null;
 
     /// <summary>COM ACTIVE FREQUENCY 已经是 MHz，只要挡掉 0 和异常值。</summary>
     public static double? Frequency(double? raw)
@@ -667,6 +686,24 @@ public sealed class SimConnection : IDisposable
         var value = Legacy ? ComBcd(frequencyMhz) : (uint)Math.Round(frequencyMhz * 1_000_000);
         var eventId = radio == 2 ? EventCom2SetHz : EventCom1SetHz;
         return Call(h => SimConnect_TransmitClientEvent(h, ObjectIdUser, eventId, value, GroupPriorityHighest,
+            EventFlagGroupIdIsPriority)) >= 0;
+    }
+
+    /// <summary>在机模的音频面板上选发话电台（COM1_TRANSMIT_SELECT / COM2_TRANSMIT_SELECT）。</summary>
+    public bool SelectTransmit(int radio)
+    {
+        var eventId = radio == 2 ? EventCom2TransmitSelect : EventCom1TransmitSelect;
+        return Call(h => SimConnect_TransmitClientEvent(h, ObjectIdUser, eventId, 1, GroupPriorityHighest,
+            EventFlagGroupIdIsPriority)) >= 0;
+    }
+
+    /// <summary>打开 / 关闭某个电台的接收（COMx_RECEIVE_SELECT，参数 1 开 0 关）。FSX / P3D 没有这个事件。</summary>
+    public bool SelectReceive(int radio, bool on)
+    {
+        if (Legacy)
+            return false;
+        var eventId = radio == 2 ? EventCom2ReceiveSelect : EventCom1ReceiveSelect;
+        return Call(h => SimConnect_TransmitClientEvent(h, ObjectIdUser, eventId, on ? 1u : 0u, GroupPriorityHighest,
             EventFlagGroupIdIsPriority)) >= 0;
     }
 

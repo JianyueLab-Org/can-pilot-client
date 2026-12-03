@@ -152,7 +152,7 @@ public class ScreenTests(ITestOutputHelper output)
             new[] { "Fsx", "FsxSe", "Prepar3d", "Prepar3dV2", "Prepar3dV3", "Prepar3dV4", "Prepar3dV5", "Prepar3dV6" }.Select(Shown).ToArray());
         Assert.Equal(detectedXp, Shown("Simulator"));
         settings.ShowAllSimulators = true;
-        string[] names = ["network", "notifications", "fonts", "audio", "ptt", "simulator-general", "msfs2020", "msfs2024", "fsx", "fsxse",
+        string[] names = ["network", "connection-quality", "notifications", "fonts", "audio", "ptt", "simulator-general", "msfs2020", "msfs2024", "fsx", "fsxse",
             "p3dv1", "p3dv2", "p3dv3", "p3dv4", "p3dv5", "p3dv6", "advanced", "rules", "simulator", "performance", "updates", "misc", "information"];
         for (var i = 0; i < names.Length; i++)
         {

@@ -141,6 +141,8 @@ public sealed class AppSettings
     [JsonPropertyName("mic_denoise")] public bool MicDenoise { get; set; } = true;
     /// <summary>距离音频范围：按 data.json 的坐标把超出范围的人静音。</summary>
     [JsonPropertyName("range_audio")] public bool RangeAudio { get; set; } = true;
+    /// <summary>接收音量跟着机模里 COM1 / COM2 的音量旋钮走。</summary>
+    [JsonPropertyName("follow_sim_com_volume")] public bool FollowSimComVolume { get; set; } = true;
     /// <summary>Python 版的扬声器音量百分比，迁移到 output_gain_db 后不再写。</summary>
     [JsonPropertyName("speaker_volume")] public int? LegacySpeakerVolume { get; set; }
     [JsonPropertyName("message_sound")] public bool MessageSound { get; set; } = true;

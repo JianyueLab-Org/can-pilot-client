@@ -158,6 +158,14 @@ public sealed class SimulatorConnection : IDisposable
     public bool TuneCom(int radio, double frequency) => _active == SimulatorType.XPlane
         ? XPlane.Write($"sim/cockpit2/radios/actuators/com{(radio == 2 ? 2 : 1)}_frequency_hz_833", (float)Math.Round(frequency * 1000))
         : ActiveSimConnect?.TuneCom(radio, frequency) ?? false;
+    /// <summary>在模拟器音频面板上选发话电台。X-Plane 的 audio_com_selection：6 = COM1，7 = COM2。</summary>
+    public bool SelectTransmit(int radio) => _active == SimulatorType.XPlane
+        ? XPlane.Write("sim/cockpit2/radios/actuators/audio_com_selection", radio == 2 ? 7 : 6)
+        : ActiveSimConnect?.SelectTransmit(radio) ?? false;
+    /// <summary>在模拟器音频面板上开 / 关某个电台的接收。</summary>
+    public bool SelectReceive(int radio, bool on) => _active == SimulatorType.XPlane
+        ? XPlane.Write($"sim/cockpit2/radios/actuators/audio_selection_com{(radio == 2 ? 2 : 1)}", on ? 1 : 0)
+        : ActiveSimConnect?.SelectReceive(radio, on) ?? false;
     public bool SetSquawk(int code) => _active == SimulatorType.XPlane
         ? XPlane.Write("sim/cockpit/radios/transponder_code", Convert.ToInt32(code.ToString("D4"), 16))
         : ActiveSimConnect?.SetSquawk(code) ?? false;

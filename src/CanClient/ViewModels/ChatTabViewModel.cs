@@ -23,7 +23,7 @@ public sealed partial class ChatTabViewModel(string header, bool isClosable, boo
     public string Placeholder => IsLocalNote ? "本地随手记，回车添加；不发送到网络，重启后清空"
         : IsClosable
         ? $"发送私聊消息给 {Header}"
-        : "输入文字消息发到 COM1 频率，或以 . 开头输入命令（.help 查看）";
+        : "输入文字消息发到发话电台（COM1 / COM2）的频率，或以 . 开头输入命令（.help 查看）";
 
     public event Action<ChatTabViewModel, string>? Submitted;
 

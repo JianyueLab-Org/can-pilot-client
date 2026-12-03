@@ -186,7 +186,7 @@ public static class DualStack
         }
     }
 
-    private static IReadOnlyList<IPAddress> Resolve(string host, CancellationToken token)
+    internal static IReadOnlyList<IPAddress> Resolve(string host, CancellationToken token)
     {
         if (IPAddress.TryParse(host.Trim('[', ']'), out var literal))
             return [literal];

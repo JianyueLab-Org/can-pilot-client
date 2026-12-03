@@ -45,6 +45,7 @@
             </Style>
           </ListBox.Styles>
           <ListBoxItem Content="网络" Tag="Network" />
+          <ListBoxItem Classes="child" Content="连接质量" Tag="ConnectionQuality" />
           <ListBoxItem Content="通知" Tag="Notifications" />
           <ListBoxItem Content="字体" Tag="Fonts" />
           <ListBoxItem Content="音频" Tag="Audio" />

@@ -89,7 +89,9 @@ public sealed partial class SettingsViewModel : ViewModelBase, IDisposable
         nameof(ShowP3dV1), nameof(ShowP3dV2), nameof(ShowP3dV3), nameof(ShowP3dV4), nameof(ShowP3dV5), nameof(ShowP3dV6),
         nameof(SimulatorConnections), nameof(PackagesPathLabel), nameof(PackagesPathPlaceholder), nameof(PttBindings),
         nameof(SelectedPttBinding), nameof(CanRemovePtt), nameof(IsCalibrating), nameof(CalibrationStatus),
-        nameof(CalibrationFailed), nameof(CalibrateButtonText)
+        nameof(CalibrationFailed), nameof(CalibrateButtonText),
+        nameof(IsProbing), nameof(ProbeButtonText), nameof(ProbeStatus), nameof(ProbeFsd), nameof(ProbeVoiceTcp),
+        nameof(ProbeVoiceUdp), nameof(ProbeLive), nameof(ProbeFsdGrade), nameof(ProbeVoiceGrade)
     ];
 
     protected override void OnPropertyChanged(PropertyChangedEventArgs e)
@@ -143,6 +145,7 @@ public sealed partial class SettingsViewModel : ViewModelBase, IDisposable
             OutputDevices = [.. OutputDevices, OutputDeviceName];
         MicDenoise = _settings.MicDenoise;
         RangeAudio = _settings.RangeAudio;
+        FollowSimComVolume = _settings.FollowSimComVolume;
         OutputVolumeDb = _settings.OutputGainDb;
         InputVolumeDb = _settings.MicGainDb;
 
@@ -269,6 +272,7 @@ public sealed partial class SettingsViewModel : ViewModelBase, IDisposable
         _settings.OutputDevice = OutputDeviceName == AudioDevices.SystemDefault ? "" : OutputDeviceName ?? "";
         _settings.MicDenoise = MicDenoise;
         _settings.RangeAudio = RangeAudio;
+        _settings.FollowSimComVolume = FollowSimComVolume;
         _settings.OutputGainDb = OutputVolumeDb;
         _settings.MicGainDb = InputVolumeDb;
         foreach (var (device, entry) in _pendingCalibrations)
@@ -621,6 +625,7 @@ public sealed partial class SettingsViewModel : ViewModelBase, IDisposable
     [ObservableProperty] private string? _outputDeviceName;
     [ObservableProperty] private bool _micDenoise;
     [ObservableProperty] private bool _rangeAudio;
+    [ObservableProperty] private bool _followSimComVolume;
     public bool DenoiseAvailable { get; } = Denoiser.Available;
     public string DenoiseNote => DenoiseAvailable ? "" : "（没有找到 rnnoise.dll，降噪不可用）";
 
@@ -1026,8 +1031,99 @@ public sealed partial class SettingsViewModel : ViewModelBase, IDisposable
         down.NotifyCanExecuteChanged();
     }
 
+    // —— 连接质量检测：用当前填写的（还没应用也算）FSD / 语音服务器和 IP 版本 ——
+    private CancellationTokenSource? _probe;
+    [ObservableProperty] private bool _isProbing;
+    [ObservableProperty] private string _probeStatus = "点击“开始检测”测量到 FSD 和语音服务器的延迟、抖动和丢包。不需要登录，大约 10 秒。";
+    [ObservableProperty] private string _probeFsd = "";
+    [ObservableProperty] private string _probeVoiceTcp = "";
+    [ObservableProperty] private string _probeVoiceUdp = "";
+    [ObservableProperty] private string _probeLive = "";
+    [ObservableProperty] private string _probeFsdGrade = "--";
+    [ObservableProperty] private string _probeVoiceGrade = "--";
+    public string ProbeButtonText => IsProbing ? "停止检测" : "开始检测";
+
+    partial void OnIsProbingChanged(bool value) => OnPropertyChanged(nameof(ProbeButtonText));
+
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private async Task RunProbe()
+    {
+        if (IsProbing)
+        {
+            _probe?.Cancel();
+            return;
+        }
+        var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        _probe = cts;
+        IsProbing = true;
+        ProbeFsd = ProbeVoiceTcp = ProbeVoiceUdp = "";
+        ProbeFsdGrade = ProbeVoiceGrade = "…";
+        ProbeLive = LiveConnectionText();
+        var preference = Enum.IsDefined((IpPreference)IpPreferenceIndex) ? (IpPreference)IpPreferenceIndex : IpPreference.Auto;
+        var fsdHost = FsdHost.Trim();
+        var fsdPort = FsdPort;
+        var voiceHost = VoiceHost.Trim();
+        var voicePort = VoicePort;
+        try
+        {
+            ProbeStatus = $"正在检测 FSD {fsdHost}:{fsdPort} 和语音 {voiceHost}:{voicePort} …";
+            var fsd = ConnectionProbe.TcpAsync("FSD", fsdHost, fsdPort, preference, 5, cts.Token);
+            var voiceTcp = ConnectionProbe.TcpAsync("语音 TCP", voiceHost, voicePort, preference, 3, cts.Token);
+            var voiceUdp = ConnectionProbe.MumbleUdpAsync(voiceHost, voicePort, preference, 20, cts.Token);
+            var f = await fsd;
+            ProbeFsd = $"{f.Summary}\n    {f.Endpoint}";
+            ProbeFsdGrade = f.Grade;
+            var t = await voiceTcp;
+            ProbeVoiceTcp = $"{t.Summary}\n    {t.Endpoint}";
+            var u = await voiceUdp;
+            ProbeVoiceUdp = $"{u.Summary}\n    {u.Endpoint}";
+            // 语音实际走 UDP；UDP 不通时退到 TCP 隧道，评分按 TCP 再降一档
+            ProbeVoiceGrade = u.Received > 0 ? u.Grade : t.Received > 0 ? $"{Worse(t.Grade)}（仅 TCP）" : "不通";
+            ProbeLive = LiveConnectionText();
+            ProbeStatus = $"检测完成（{DateTime.Now:HH:mm:ss}）。延迟 < 80 ms、无丢包为优；超过 300 ms 或丢包 10% 以上通话会明显卡顿。";
+        }
+        catch (OperationCanceledException)
+        {
+            ProbeStatus = "检测已停止。";
+            if (ProbeFsdGrade == "…") ProbeFsdGrade = "--";
+            if (ProbeVoiceGrade == "…") ProbeVoiceGrade = "--";
+        }
+        catch (Exception e)
+        {
+            ProbeStatus = $"检测出错：{e.Message}";
+            ProbeFsdGrade = ProbeVoiceGrade = "--";
+        }
+        finally
+        {
+            if (_probe == cts)
+                _probe = null;
+            cts.Dispose();
+            IsProbing = false;
+        }
+    }
+
+    private static string Worse(string grade) => grade switch
+    {
+        "优" => "良",
+        "良" => "一般",
+        _ => "差"
+    };
+
+    /// <summary>已经连着网络时，顺带给出当前连接自己量到的数据。</summary>
+    private string LiveConnectionText()
+    {
+        if (!_controller.IsConnected)
+            return "当前未连接网络；连上后这里会显示正在使用的连接的实时延迟。";
+        var fsd = _controller.Fsd;
+        var voice = _controller.Voice;
+        var fsdText = fsd is null ? "未启用" : fsd.Connected ? "已连接" : "未连上";
+        var voiceText = voice is null ? "未启用" : voice.Connected ? $"已连接，{voice.TransportDescription}" : "未连上";
+        return $"当前连接：FSD {fsdText}；语音 {voiceText}";
+    }
+
     public void Dispose()
     {
+        _probe?.Cancel();
         SetMeter(false);
         if (IsWaitingForPtt)
             _controller.Ptt.CancelCapture();

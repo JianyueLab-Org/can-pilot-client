@@ -70,7 +70,7 @@
           </WrapPanel>
 
           <!-- COM1 / COM2（对应 vPilot RadioPanelCom1/Com2） -->
-          <StackPanel Grid.Column="1" Width="188" Spacing="2" VerticalAlignment="Center">
+          <StackPanel Grid.Column="1" Width="224" Spacing="2" VerticalAlignment="Center">
             <views:RadioPanel DataContext="{Binding Com1}" />
             <views:RadioPanel DataContext="{Binding Com2}" />
           </StackPanel>
@@ -107,6 +107,7 @@
                       <ContextMenu>
                         <MenuItem Header="发送私聊消息" Click="OnStationChatClick" />
                         <MenuItem Header="将 COM1 调谐到此频率" Click="OnStationTuneClick" />
+                        <MenuItem Header="将 COM2 调谐到此频率" Click="OnStationTuneCom2Click" />
                         <MenuItem Header="请求 ATIS" Click="OnStationAtisClick" />
                       </ContextMenu>
                     </Grid.ContextMenu>
