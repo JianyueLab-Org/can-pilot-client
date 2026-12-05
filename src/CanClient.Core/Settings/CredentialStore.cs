@@ -319,6 +319,8 @@ public static class CredentialStore
             }
             finally { if (item != IntPtr.Zero) CFRelease(item); }
         }
+        // 上限只为防止删除“成功”却仍查得到时死循环；删不完要报错，不能当作已清除
+        throw new IOException("系统钥匙串中的同名条目未能全部清除。");
     }
 
     // —— Linux：Secret Service ——
