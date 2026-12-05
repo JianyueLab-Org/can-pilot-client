@@ -6,13 +6,14 @@ using System.Text;
 namespace CanClient.Core.Settings;
 
 /// <summary>
-/// 记住的密码只存进操作系统的凭据库，并绑定到这台电脑和当前系统用户：
+/// 记住的密码只存进操作系统的凭据库，不写进 JSON、日志或命令行参数；凭据库不可用时不保存，绝不回退为明文。
 /// <list type="bullet">
-/// <item>Windows：先用 DPAPI（当前用户）加密，熵里混入本机 MachineGuid，再存进凭据管理器（仅本机，不随漫游配置同步）。</item>
-/// <item>macOS：登录钥匙串；Linux：Secret Service（secret-tool）。条目带本机标识的哈希。</item>
+/// <item>Windows：先用 DPAPI（当前用户）加密，熵里混入本机 MachineGuid，再以“仅本机”方式存进凭据管理器（不随漫游配置同步）。
+/// 换电脑或换系统用户解不开（密码学上绑定），解不开的条目直接删除。</item>
+/// <item>macOS 登录钥匙串、Linux Secret Service：保密性来自系统凭据库本身（用登录密码加密、按系统用户隔离）。
+/// 本机标识的哈希只写在条目名 / 属性里，用来认出别处拷来的条目：本程序不用它们，读不到本机条目时把它们删掉。
+/// 这一层不是密码学绑定——把已解锁的钥匙串 / 密钥环导到别处再改条目名，仍能用系统工具读出。</item>
 /// </list>
-/// 把配置目录、凭据或钥匙串文件拷到别的电脑、换系统用户都读不出来，读到别处写的条目会直接作废。
-/// 凭据库不可用时不保存，绝不回退为明文；密码不写进 JSON、日志或命令行参数。
 /// </summary>
 public static class CredentialStore
 {
@@ -39,8 +40,16 @@ public static class CredentialStore
                 }
             }
         }
-        else if (OperatingSystem.IsMacOS()) password = Keychain(Service, MachineAccount(machine), null, read: true);
-        else if (OperatingSystem.IsLinux()) password = SecretTool(["lookup", .. Attributes(machine)], null, read: true);
+        else if (OperatingSystem.IsMacOS())
+        {
+            password = Keychain(Service, MachineAccount(machine), null, read: true);
+            if (password is null) KeychainDeleteAll(Service); // 别处拷来的条目不用，删掉
+        }
+        else if (OperatingSystem.IsLinux())
+        {
+            password = SecretTool(["lookup", .. Attributes(machine)], null);
+            if (password is null) SecretTool(["clear", "service", Service, "account", Account], null);
+        }
         else return null;
         if (password is null) DeleteLegacy();
         return string.IsNullOrEmpty(password) ? null : password;
@@ -61,8 +70,8 @@ public static class CredentialStore
         else if (OperatingSystem.IsLinux())
         {
             // 先清掉同名条目（包括从别的电脑拷来的），再存本机的
-            SecretTool(["clear", "service", Service, "account", Account], null, read: false);
-            SecretTool(["store", "--label=" + Label, .. Attributes(machine)], password, read: false);
+            SecretTool(["clear", "service", Service, "account", Account], null);
+            SecretTool(["store", "--label=" + Label, .. Attributes(machine)], password);
         }
         else throw new IOException("当前平台尚未启用系统凭据保存。");
     }
@@ -70,9 +79,9 @@ public static class CredentialStore
     private static void Delete()
     {
         DeleteLegacy();
-                if (OperatingSystem.IsWindows()) WinDelete(Service);
-        else if (OperatingSystem.IsMacOS()) Keychain(Service, MachineAccount(MachineId()), null, read: false);
-        else if (OperatingSystem.IsLinux()) SecretTool(["clear", "service", Service, "account", Account], null, read: false);
+        if (OperatingSystem.IsWindows()) WinDelete(Service);
+        else if (OperatingSystem.IsMacOS()) KeychainDeleteAll(Service);
+        else if (OperatingSystem.IsLinux()) SecretTool(["clear", "service", Service, "account", Account], null);
     }
 
     // —— 本机标识 ——
@@ -241,6 +250,8 @@ public static class CredentialStore
     [DllImport("/usr/lib/libSystem.B.dylib")] private static extern int gethostuuid(byte[] id, ref Timespec wait);
     [DllImport(Security)] private static extern int SecKeychainFindGenericPassword(IntPtr keychain, uint serviceLength, byte[] service,
         uint accountLength, byte[] account, out uint length, out IntPtr data, out IntPtr item);
+    [DllImport(Security, EntryPoint = "SecKeychainFindGenericPassword")] private static extern int SecKeychainFindItem(IntPtr keychain,
+        uint serviceLength, byte[] service, uint accountLength, byte[]? account, IntPtr length, IntPtr data, out IntPtr item);
     [DllImport(Security)] private static extern int SecKeychainAddGenericPassword(IntPtr keychain, uint serviceLength, byte[] service,
         uint accountLength, byte[] account, uint length, byte[] password, out IntPtr item);
     [DllImport(Security)] private static extern int SecKeychainItemModifyAttributesAndData(IntPtr item, IntPtr attributes, uint length, byte[] data);
@@ -294,10 +305,29 @@ public static class CredentialStore
         }
     }
 
+    /// <summary>删掉这个服务名下的所有条目（任意账号，包括别处拷来的）；只找条目、不读密码内容。</summary>
+    private static void KeychainDeleteAll(string serviceName)
+    {
+        var service = Encoding.UTF8.GetBytes(serviceName);
+        for (var i = 0; i < 16; i++)
+        {
+            var status = SecKeychainFindItem(IntPtr.Zero, (uint)service.Length, service, 0, null, IntPtr.Zero, IntPtr.Zero, out var item);
+            try
+            {
+                if (status == ErrSecItemNotFound) return;
+                if (status != 0 || SecKeychainItemDelete(item) != 0) throw new IOException("无法清除系统钥匙串。");
+            }
+            finally { if (item != IntPtr.Zero) CFRelease(item); }
+        }
+    }
+
     // —— Linux：Secret Service ——
 
-    /// <summary>密码只经 stdin 传给 secret-tool，不进命令行参数。</summary>
-    private static string? SecretTool(string[] args, string? input, bool read)
+    /// <summary>
+    /// 密码只经 stdin 传给 secret-tool，不进命令行参数。lookup 返回密码；lookup / clear 找不到条目
+    /// （退出码 1 且没有错误输出）算正常、返回 null，其他非零退出码才是凭据库出错。
+    /// </summary>
+    private static string? SecretTool(string[] args, string? input)
     {
         var start = new ProcessStartInfo("secret-tool")
         {
@@ -314,9 +344,11 @@ public static class CredentialStore
             var output = process.StandardOutput.ReadToEndAsync();
             var error = process.StandardError.ReadToEndAsync();
             if (!process.WaitForExit(10000)) { process.Kill(); throw new IOException("系统凭据库访问超时。"); }
-            // lookup 找不到时退出码为 1
-            if (process.ExitCode != 0 && !(read && process.ExitCode == 1)) throw new IOException("系统凭据库不可用。");
-            return read && process.ExitCode == 0 ? output.GetAwaiter().GetResult().TrimEnd('\r', '\n') : null;
+            var notFound = process.ExitCode == 1 && args[0] is "lookup" or "clear"
+                && string.IsNullOrWhiteSpace(error.GetAwaiter().GetResult());
+            if (notFound) return null;
+            if (process.ExitCode != 0) throw new IOException("系统凭据库不可用。");
+            return args[0] == "lookup" ? output.GetAwaiter().GetResult().TrimEnd('\r', '\n') : null;
         }
     }
 
@@ -331,8 +363,8 @@ public static class CredentialStore
         try
         {
             if (OperatingSystem.IsWindows()) WinDelete(LegacyService);
-            else if (OperatingSystem.IsMacOS()) Keychain(LegacyService, LegacyAccount, null, read: false);
-            else if (OperatingSystem.IsLinux()) SecretTool(["clear", "service", LegacyService, "account", LegacyAccount], null, read: false);
+            else if (OperatingSystem.IsMacOS()) KeychainDeleteAll(LegacyService);
+            else if (OperatingSystem.IsLinux()) SecretTool(["clear", "service", LegacyService, "account", LegacyAccount], null);
             _legacyCleared = true;
         }
         catch (IOException) { }
