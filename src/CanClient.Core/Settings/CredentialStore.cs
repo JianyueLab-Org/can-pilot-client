@@ -309,18 +309,20 @@ public static class CredentialStore
     private static void KeychainDeleteAll(string serviceName)
     {
         var service = Encoding.UTF8.GetBytes(serviceName);
-        for (var i = 0; i < 16; i++)
+        // 上限只为防止删除“成功”却仍查得到时死循环：最多删 MaxDeletes 条，再查一次仍有才报错，不能当作已清除
+        const int MaxDeletes = 64;
+        for (var deleted = 0; ; deleted++)
         {
             var status = SecKeychainFindItem(IntPtr.Zero, (uint)service.Length, service, 0, null, IntPtr.Zero, IntPtr.Zero, out var item);
             try
             {
                 if (status == ErrSecItemNotFound) return;
-                if (status != 0 || SecKeychainItemDelete(item) != 0) throw new IOException("无法清除系统钥匙串。");
+                if (status != 0) throw new IOException("无法访问系统钥匙串。");
+                if (deleted == MaxDeletes) throw new IOException("系统钥匙串中的同名条目未能全部清除。");
+                if (SecKeychainItemDelete(item) != 0) throw new IOException("无法清除系统钥匙串。");
             }
             finally { if (item != IntPtr.Zero) CFRelease(item); }
         }
-        // 上限只为防止删除“成功”却仍查得到时死循环；删不完要报错，不能当作已清除
-        throw new IOException("系统钥匙串中的同名条目未能全部清除。");
     }
 
     // —— Linux：Secret Service ——
