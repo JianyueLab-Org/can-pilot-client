@@ -175,6 +175,60 @@ public class JitterBufferTests
     }
 
     [Fact]
+    public void TerminatorIsABoundaryEvenWhenTheNextBurstIsAlreadyQueued()
+    {
+        var buffer = new JitterBuffer();
+        buffer.Put(P(0, 0.000, terminator: true));   // 带音频的停话包
+        buffer.Put(P(6, 0.010));                     // 马上又按下 PTT：下一轮已经到了
+        var first = buffer.Pop(0.040);
+        Assert.NotNull(first);
+        Assert.True(first.Value.Ending);
+        buffer.ResetDecoder = false;                 // 上一轮开始时的重置已经被消费
+        // 2..5 是两轮之间的空档：按时静音等待，不做 PLC
+        Assert.Null(buffer.Pop(0.095));
+        Assert.Equal(0, buffer.Concealed);
+        var next = buffer.Pop(0.100);
+        Assert.NotNull(next);
+        Assert.Equal(6ul, next.Value.Packet.Sequence);
+        Assert.False(next.Value.Concealed);
+        Assert.True(buffer.ResetDecoder);            // 下一轮从干净的解码器开始
+    }
+
+    [Fact]
+    public void EmptyTerminatorAfterAudioYieldsAnEndingChunk()
+    {
+        using var encoder = new OpusEncoder();
+        using var stream = new ReceiveStream();
+        Assert.True(stream.Put(Tone(encoder, 0), 0, 0, false, 0.0));
+        Assert.True(stream.Put(Array.Empty<byte>(), 2, 0, true, 0.01));
+        var chunks = stream.Playout(0.1);
+        Assert.Equal(2, chunks.Count);
+        Assert.False(chunks[0].Ending);
+        Assert.True(chunks[1].Ending);
+        Assert.Empty(chunks[1].Pcm);
+    }
+
+    [Fact]
+    public void MixerFadesTheUnplayedTailAcrossChunks()
+    {
+        var mixer = new RxMixer();
+        mixer.Enqueue(1, Enumerable.Repeat((short)1000, 960).ToArray());
+        mixer.Enqueue(1, Enumerable.Repeat((short)1000, 240).ToArray());   // 淡出跨两个块
+        mixer.FadeOut(1);
+        var bytes = new byte[(RxMixer.LeadInSamples + 1200) * 2];
+        mixer.Read(bytes, 0, bytes.Length);
+        var pcm = new short[bytes.Length / 2];
+        Buffer.BlockCopy(bytes, 0, pcm, 0, bytes.Length);
+        var audio = pcm[RxMixer.LeadInSamples..];
+        Assert.Equal(1000, audio[0]);
+        Assert.Equal(1000, audio[1200 - 481]);       // 淡出之前不动
+        Assert.True(audio[1200 - 480] < 1000);
+        Assert.Equal(0, audio[^1]);
+        for (var i = 1200 - 480; i < 1199; i++)
+            Assert.True(audio[i] >= audio[i + 1]);   // 单调下降，没有跳变
+    }
+
+    [Fact]
     public void FadeShapesBothEnds()
     {
         var pcm = Enumerable.Repeat((short)1000, 1920).ToArray();

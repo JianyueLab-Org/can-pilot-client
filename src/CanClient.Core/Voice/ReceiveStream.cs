@@ -53,7 +53,13 @@ internal sealed class ReceiveStream : IDisposable
                     _fadeIn = true;
                 }
                 if (packet.Samples == 0)
-                    continue;   // 空的停话标记：只结束，不出声
+                {
+                    // 空的停话标记（pymumble_udp 松开 PTT 后单独补的）：上一段音频已经交出去了，
+                    // 交一个空的结束块，由混音器给这个人还没播的尾巴做淡出
+                    if (ending)
+                        chunks.Add(new PlayoutChunk(Array.Empty<short>(), packet.Context, false, true));
+                    continue;
+                }
                 var pcm = new short[packet.Samples];
                 var decoded = _decoder.Decode(packet.Audio, pcm);
                 if (decoded != packet.Samples)

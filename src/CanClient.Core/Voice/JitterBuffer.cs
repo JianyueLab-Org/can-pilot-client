@@ -32,6 +32,8 @@ internal sealed class JitterBuffer
     private uint _context;
     private bool _started;
     private ulong? _playedUntil;
+    // 上一个弹出的是停话标记，但后面已经排着下一轮的包：下一次 Pop 时再要求重置解码器
+    private bool _boundary;
 
     public double Delay { get; private set; } = MinDelay;
     public bool ResetDecoder { get; set; }
@@ -47,6 +49,7 @@ internal sealed class JitterBuffer
         _sequence = null;
         _started = false;
         _lastTransit = null;
+        _boundary = false;
     }
 
     public void Put(BufferedPacket packet)
@@ -116,16 +119,32 @@ internal sealed class JitterBuffer
             return null;
         }
         _started = true;
+        if (_boundary)
+        {
+            _boundary = false;
+            ResetDecoder = true;
+        }
         if (_packets.Remove(sequence, out var packet))
         {
             _missing = 0;
             _sequence = sequence + (ulong)packet.Span;
             _playedUntil = _sequence;
             _deadline += packet.Span * 0.01;
-            var ending = packet.Terminator && _packets.Count == 0;
-            if (ending)
+            if (!packet.Terminator)
+                return (packet, false, false);
+            if (_packets.Count == 0)
+            {
                 Clear();
-            return (packet, ending, false);
+                return (packet, true, false);
+            }
+            // 停话标记一律是这一轮的结束。下一轮的包已经排着（松开 PTT 马上又按下）：
+            // 留着它们，直接跳到下一轮的第一个包，中间的空档按原来的时间静音等待、不做 PLC；
+            // 下一轮从重置过的解码器开始、淡入
+            var next = _packets.Keys.Min();
+            _deadline += (next - _sequence.Value) * 0.01;
+            _sequence = next;
+            _boundary = true;
+            return (packet, true, false);
         }
         _missing++;
         Concealed++;

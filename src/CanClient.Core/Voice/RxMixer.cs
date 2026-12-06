@@ -73,6 +73,19 @@ internal sealed class RxMixer : IWaveProvider
         }
     }
 
+    /// <summary>
+    /// 这个人的话结束了：对队列里还没播的最后 <paramref name="samples"/> 个采样做正弦淡出，
+    /// 免得在非零采样上戛然而止出现爆音。队列里剩得不够就把剩下的都淡出。
+    /// </summary>
+    public void FadeOut(uint talker, int samples = 480)
+    {
+        lock (_lock)
+        {
+            if (_talkers.TryGetValue(talker, out var queue))
+                queue.FadeTail(samples);
+        }
+    }
+
     /// <summary>一段一次性的声音（提示音），从下一个时间片开始播。</summary>
     public void AddClip(short[] pcm)
     {
@@ -147,6 +160,28 @@ internal sealed class RxMixer : IWaveProvider
         {
             _chunks.Enqueue(chunk);
             Count += chunk.Length;
+        }
+
+        /// <summary>对还没播的最后 max 个采样淡出（增益从 1 降到 0）。</summary>
+        public void FadeTail(int max)
+        {
+            var count = Math.Min(max, Count);
+            if (count <= 0)
+                return;
+            var remaining = count;   // 从队尾往前还要处理多少个
+            var chunks = _chunks.ToArray();
+            for (var c = chunks.Length - 1; c >= 0 && remaining > 0; c--)
+            {
+                var chunk = chunks[c];
+                var start = c == 0 ? _headOffset : 0;
+                for (var i = chunk.Length - 1; i >= start && remaining > 0; i--)
+                {
+                    remaining--;
+                    // 队尾最后一个采样 remaining=count-1 → 位置 0；越往前增益越大
+                    var fromEnd = count - remaining - 1;
+                    chunk[i] = (short)(chunk[i] * Math.Sin(fromEnd * Math.PI / (2 * count)));
+                }
+            }
         }
 
         /// <summary>超出上限只丢最旧的那部分，留下最新的 <paramref name="max"/> 个采样。</summary>

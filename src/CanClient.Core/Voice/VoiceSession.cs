@@ -881,6 +881,13 @@ public sealed class VoiceSession : IDisposable
         var connection = _connection;
         if (connection is null)
             return;
+        if (chunk.Pcm.Length == 0)
+        {
+            // 空的停话标记：不亮 RX 灯、不出声，只给已经排进混音器的尾巴淡出
+            if (chunk.Ending)
+                _audio.FadeOut(session);
+            return;
+        }
         // 到期时再按当前的电台设置分一次：缓冲的这几十毫秒里换了频率、关了接收，就不再播
         if (!Route(chunk.Context, out var com1, out var com2, out var gain))
             return;
