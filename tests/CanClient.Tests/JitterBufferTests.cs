@@ -195,6 +195,33 @@ public class JitterBufferTests
     }
 
     [Fact]
+    public void ReorderedStartOfTheNextBurstIsStillAcceptedAtTheBoundary()
+    {
+        var buffer = new JitterBuffer();
+        buffer.Put(P(0, 0.000, terminator: true));
+        buffer.Put(P(6, 0.010));
+        Assert.True(buffer.Pop(0.040)!.Value.Ending);
+        buffer.Put(P(4, 0.045));                     // 下一轮更早的包乱序晚到，离它的期限 80 ms 还早
+        Assert.Equal(0, buffer.Late);
+        Assert.Null(buffer.Pop(0.075));
+        Assert.Equal(new ulong[] { 4, 6 }, Drain(buffer, 0.100).Select(p => p.Sequence));
+        Assert.Equal(0, buffer.Concealed);
+        buffer.Put(P(0, 0.101));                     // 上一轮已经播过的位置仍然算迟到
+        Assert.Equal(1, buffer.Late);
+    }
+
+    [Fact]
+    public void BoundaryDoesNotMoveBeforeTheFinishedBurst()
+    {
+        var buffer = new JitterBuffer();
+        buffer.Put(P(0, 0.000, terminator: true));
+        buffer.Put(P(6, 0.010));
+        buffer.Pop(0.040);
+        buffer.Put(P(1, 0.045));                     // 落在上一轮里面（0 是 20 ms）
+        Assert.Equal(1, buffer.Late);
+    }
+
+    [Fact]
     public void EmptyTerminatorAfterAudioYieldsAnEndingChunk()
     {
         using var encoder = new OpusEncoder();

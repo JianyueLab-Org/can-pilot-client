@@ -34,6 +34,8 @@ internal sealed class JitterBuffer
     private ulong? _playedUntil;
     // 上一个弹出的是停话标记，但后面已经排着下一轮的包：下一次 Pop 时再要求重置解码器
     private bool _boundary;
+    // 等在两轮之间时，上一轮结束的位置：下一轮的起点最多往前挪到这里
+    private ulong _boundaryFloor;
 
     public double Delay { get; private set; } = MinDelay;
     public bool ResetDecoder { get; set; }
@@ -71,6 +73,13 @@ internal sealed class JitterBuffer
         var sequence = _sequence!.Value;
         if (!_started && packet.Sequence < sequence && sequence - packet.Sequence <= MaxSpan)
             _sequence = sequence = packet.Sequence;
+        else if (_boundary && packet.Sequence < sequence && packet.Sequence >= _boundaryFloor)
+        {
+            // 两轮之间还没开始播下一轮：比已排着的第一个包更早的包是下一轮的开头（乱序晚到），
+            // 起点往前挪，播放期限按帧号同步提前，不越过上一轮的结尾
+            _deadline -= (sequence - packet.Sequence) * 0.01;
+            _sequence = sequence = packet.Sequence;
+        }
         if (packet.Sequence < sequence || packet.Sequence - sequence + (ulong)packet.Span > MaxSpan)
         {
             Late++;
@@ -141,6 +150,7 @@ internal sealed class JitterBuffer
             // 留着它们，直接跳到下一轮的第一个包，中间的空档按原来的时间静音等待、不做 PLC；
             // 下一轮从重置过的解码器开始、淡入
             var next = _packets.Keys.Min();
+            _boundaryFloor = _sequence.Value;
             _deadline += (next - _sequence.Value) * 0.01;
             _sequence = next;
             _boundary = true;
