@@ -643,7 +643,8 @@ public sealed class MumbleConnection : IDisposable
         {
             return;
         }
-        if (audio.SenderSession == 0 || audio.OpusData.IsEmpty)
+        // 空的 Opus 数据只在停话标记里合法（pymumble_udp 松开 PTT 后单独补一个）
+        if (audio.SenderSession == 0 || (audio.OpusData.IsEmpty && !audio.IsTerminator))
             return;
         AudioReceived?.Invoke(audio.SenderSession, audio.FrameNumber, audio.OpusData.ToByteArray(), audio.IsTerminator, audio.Context);
     }

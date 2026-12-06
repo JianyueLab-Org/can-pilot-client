@@ -282,6 +282,14 @@ public sealed class AudioEngine : IDisposable
         _mixer.Enqueue(talker, pcm);
     }
 
+    /// <summary>这个人的话结束了：给他还没播出去的尾巴做淡出。</summary>
+    public void FadeOut(uint talker)
+    {
+        if (_output is null)
+            return;
+        _mixer.FadeOut(talker);
+    }
+
     /// <summary>播一段一次性的声音（提示音）。输出没开的话临时开一个。</summary>
     public void PlayClip(short[] pcm)
     {
