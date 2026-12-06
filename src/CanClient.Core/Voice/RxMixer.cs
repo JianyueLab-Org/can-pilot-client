@@ -9,8 +9,9 @@ namespace CanClient.Core.Voice;
 /// 所有人在同一个播放时间片里叠加，谁的包短都不会把别人截断。叠加用 int32，最后乘上输出音量
 /// 再限幅到 int16，几个人同时说话也不会整数溢出。提示音也混在这里。
 ///
-/// 对应 can-audio 的 rxmix.py（JianyueLab-Org/can-audio#71）。这不是抖动缓冲：每个人刚开口时
-/// 垫的那 40 ms 静音只够吸收一点点网络抖动。
+/// 对应 can-audio 的 rxmix.py（JianyueLab-Org/can-audio#71）。这不是抖动缓冲：网络抖动和丢包由
+/// 上游的 <see cref="JitterBuffer"/> / <see cref="ReceiveStream"/>（重排 + Opus PLC）处理；
+/// 每个人刚开口时垫的那 40 ms 静音吸收的是播放线程和声卡拉数据之间的调度误差。
 /// </summary>
 internal sealed class RxMixer : IWaveProvider
 {

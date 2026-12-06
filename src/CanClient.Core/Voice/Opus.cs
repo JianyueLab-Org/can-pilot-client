@@ -38,6 +38,43 @@ internal static class OpusNative
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern unsafe int opus_decode(IntPtr decoder, byte* data, int length, short* pcm, int frameSize, int decodeFec);
+
+    public const int ResetStateRequest = 4028;
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int opus_decoder_ctl(IntPtr decoder, int request);
+}
+
+/// <summary>按 RFC 6716 第 3 节的 TOC 字节算一个 Opus 包有多少采样（48 kHz），不用解码。</summary>
+public static class OpusPacket
+{
+    /// <summary>采样数；包不合法返回 -1。</summary>
+    public static int Samples(ReadOnlySpan<byte> packet)
+    {
+        if (packet.IsEmpty)
+            return -1;
+        var toc = packet[0];
+        var config = toc >> 3;
+        // 每帧采样数（48 kHz）：SILK 10/20/40/60 ms，Hybrid 10/20 ms，CELT 2.5/5/10/20 ms
+        var frame = config < 12 ? new[] { 480, 960, 1920, 2880 }[config & 3]
+            : config < 16 ? new[] { 480, 960 }[config & 1]
+            : new[] { 120, 240, 480, 960 }[config & 3];
+        int frames;
+        switch (toc & 3)
+        {
+            case 0: frames = 1; break;
+            case 3:
+                if (packet.Length < 2)
+                    return -1;
+                frames = packet[1] & 0x3F;
+                if (frames == 0)
+                    return -1;
+                break;
+            default: frames = 2; break;
+        }
+        var samples = frames * frame;
+        return samples > OpusDecoder.MaxFrameSamples ? -1 : samples;
+    }
 }
 
 public sealed class OpusEncoder : IDisposable
@@ -139,6 +176,15 @@ public sealed class OpusDecoder : IDisposable
             var samples = OpusNative.opus_decode(_handle, data.IsEmpty ? null : input, data.Length, output, pcm.Length, 0);
             return samples < 0 ? 0 : samples;
         }
+    }
+
+    /// <summary>清掉解码器状态（新的一轮发话从干净的状态开始，PLC 不会接上一轮的尾巴）。</summary>
+    public void Reset()
+    {
+        if (_managed is not null)
+            _managed.ResetState();
+        else
+            OpusNative.opus_decoder_ctl(_handle, OpusNative.ResetStateRequest);
     }
 
     public void Dispose()
