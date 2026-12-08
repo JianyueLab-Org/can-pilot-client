@@ -23,7 +23,7 @@ public static class CertificatePinning
 
     private static readonly string[] PinnedFingerprints =
     [
-        "b7b66eeb91d4a1044039263d1a1e10e179cd09abc1664e754c5a3f11c5bb331a"
+        "f2596f83ff3c187300ca63c068ae99186998dd7923013f02bad1616c92ca6ef7"
     ];
 
     private static readonly Logger Log = Util.Log.For("mumble");
