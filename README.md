@@ -92,7 +92,7 @@ X-Plane 插件包 `native/XPC_for_CAN-plugin.zip` 已提交在仓库里，CI 直
 
 ## 距离音频范围
 
-语音连上后每 5 秒读取 `https://data.ceruleanavi.net/v1/data.json`，按坐标（大圆距离）判断同频的人是否在范围内，超出范围的人在本地静音（解码前丢弃，不播放、不亮接收灯）。语义与 can-audio `for_hjdczy` 分支的 `range_audio_protocol.md` 一致：按 CID 生成完整的 allow/deny 快照，不在快照里的人（ATIS、只连语音的观察员）默认放行；本客户端用的是内置 C# 语音引擎，直接在进程内应用快照，不经过 Python 进程。
+语音连上后每 5 秒读取 `https://data.ceruleanavi.net/v1/data.json`，按坐标（大圆距离）判断同频的人是否在范围内，超出范围的人在本地静音（解码前丢弃，不播放、不亮接收灯）。语义与 can-audio `main` 根目录的 `range_audio_protocol.md` 一致：按 CID 生成完整的 allow/deny 快照，不在快照里的人（ATIS、只连语音的观察员）默认放行；本客户端用的是内置 C# 语音引擎，直接在进程内应用快照，不经过 Python 进程。
 
 - 飞行员 ↔ 飞行员：200 nm
 - 飞行员 ↔ 管制员：按管制席位，TWR 及以下 100 nm、APP 300 nm、CTR 600 nm、FSS 2000 nm（双向一致）
