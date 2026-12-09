@@ -6,6 +6,12 @@
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>app.ico</ApplicationIcon>
+    <!--
+      .NET 9 起 EXE 默认标记 CET 兼容，支持硬件影子栈的 CPU（Intel 11 代+ / AMD Zen 3+）上会开启影子栈。
+      有第三方软件往进程里注入不兼容的 DLL 时，运行时在进入 Main 之前就报内部错误（0x80131506）退出，
+      没有窗口也没有日志。关掉这个标记，这类机器才能正常启动。
+    -->
+    <CETCompat>false</CETCompat>
     <AssemblyName>can-pilot</AssemblyName>
     <RootNamespace>CanClient</RootNamespace>
   </PropertyGroup>
