@@ -9,8 +9,9 @@ namespace CanClient.Core.Voice;
 /// 所有人在同一个播放时间片里叠加，谁的包短都不会把别人截断。叠加用 int32，最后乘上输出音量
 /// 再限幅到 int16，几个人同时说话也不会整数溢出。提示音也混在这里。
 ///
-/// 对应 can-audio 的 rxmix.py（JianyueLab-Org/can-audio#71）。这不是抖动缓冲：每个人刚开口时
-/// 垫的那 40 ms 静音只够吸收一点点网络抖动。
+/// 对应 can-audio 的 rxmix.py（JianyueLab-Org/can-audio#71）。这不是抖动缓冲：网络抖动和丢包由
+/// 上游的 <see cref="JitterBuffer"/> / <see cref="ReceiveStream"/>（重排 + Opus PLC）处理；
+/// 每个人刚开口时垫的那 40 ms 静音吸收的是播放线程和声卡拉数据之间的调度误差。
 /// </summary>
 internal sealed class RxMixer : IWaveProvider
 {
@@ -69,6 +70,19 @@ internal sealed class RxMixer : IWaveProvider
                 queue.Add(new short[LeadInSamples]);
             queue.Add(copy);
             queue.TrimTo(MaxQueuedSamples);
+        }
+    }
+
+    /// <summary>
+    /// 这个人的话结束了：对队列里还没播的最后 <paramref name="samples"/> 个采样做正弦淡出，
+    /// 免得在非零采样上戛然而止出现爆音。队列里剩得不够就把剩下的都淡出。
+    /// </summary>
+    public void FadeOut(uint talker, int samples = 480)
+    {
+        lock (_lock)
+        {
+            if (_talkers.TryGetValue(talker, out var queue))
+                queue.FadeTail(samples);
         }
     }
 
@@ -146,6 +160,28 @@ internal sealed class RxMixer : IWaveProvider
         {
             _chunks.Enqueue(chunk);
             Count += chunk.Length;
+        }
+
+        /// <summary>对还没播的最后 max 个采样淡出（增益从 1 降到 0）。</summary>
+        public void FadeTail(int max)
+        {
+            var count = Math.Min(max, Count);
+            if (count <= 0)
+                return;
+            var remaining = count;   // 从队尾往前还要处理多少个
+            var chunks = _chunks.ToArray();
+            for (var c = chunks.Length - 1; c >= 0 && remaining > 0; c--)
+            {
+                var chunk = chunks[c];
+                var start = c == 0 ? _headOffset : 0;
+                for (var i = chunk.Length - 1; i >= start && remaining > 0; i--)
+                {
+                    remaining--;
+                    // 队尾最后一个采样 remaining=count-1 → 位置 0；越往前增益越大
+                    var fromEnd = count - remaining - 1;
+                    chunk[i] = (short)(chunk[i] * Math.Sin(fromEnd * Math.PI / (2 * count)));
+                }
+            }
         }
 
         /// <summary>超出上限只丢最旧的那部分，留下最新的 <paramref name="max"/> 个采样。</summary>

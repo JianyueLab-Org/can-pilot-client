@@ -58,10 +58,12 @@ public sealed class VoiceSession : IDisposable
     private readonly object _channelLock = new();
     // 守 _running/_stopped、DSP 状态、采集引用和后台线程的创建；关闭/join 音频时不持有
     private readonly object _captureLock = new();
-    private readonly ConcurrentDictionary<uint, OpusDecoder> _decoders = new();
+    // 每个发话者一条接收流：抖动缓冲 + 自己的 Opus 解码器（PLC 要接着同一个解码器的状态）
+    private readonly ConcurrentDictionary<uint, ReceiveStream> _streams = new();
     private Thread? _connectionThread;
     private Thread? _channelThread;
     private Thread? _rxThread;
+    private Thread? _playoutThread;
     private volatile MumbleConnection? _connection;
     private volatile bool _running;
     private bool _stopped; // Protected by _captureLock; cancellation runs outside it.
@@ -235,6 +237,8 @@ public sealed class VoiceSession : IDisposable
             _channelThread.Start();
             _rxThread = new Thread(RxLoop) { IsBackground = true, Name = "mumble-rx" };
             _rxThread.Start();
+            _playoutThread = new Thread(PlayoutLoop) { IsBackground = true, Name = "mumble-playout" };
+            _playoutThread.Start();
         }
     }
 
@@ -252,7 +256,7 @@ public sealed class VoiceSession : IDisposable
         _cts.Cancel();
         _channelWanted.Set();
         _connection?.Close();
-        foreach (var thread in new[] { _connectionThread, _channelThread, _rxThread })
+        foreach (var thread in new[] { _connectionThread, _channelThread, _rxThread, _playoutThread })
         {
             if (thread is not null && thread != Thread.CurrentThread && thread.IsAlive)
                 thread.Join(TimeSpan.FromSeconds(2));
@@ -283,9 +287,9 @@ public sealed class VoiceSession : IDisposable
             _encoder?.Dispose();
             _encoder = null;
         }
-        foreach (var decoder in _decoders.Values)
-            decoder.Dispose();
-        _decoders.Clear();
+        foreach (var stream in _streams.Values)
+            stream.Dispose();
+        _streams.Clear();
         if (_transmitting)
         {
             _transmitting = false;
@@ -803,6 +807,10 @@ public sealed class VoiceSession : IDisposable
     /// </summary>
     public void SetRangePolicy(IReadOnlyDictionary<string, bool> policy) => _rangePolicy = policy;
 
+    /// <summary>
+    /// 网络线程：收到一个语音包。范围过滤和"两个电台都没在收这个频道"在这里就丢掉；
+    /// 其余的进这个人的抖动缓冲，等 <see cref="PlayoutLoop"/> 到期再解码播放。
+    /// </summary>
     private void OnAudio(uint session, ulong frameNumber, byte[] opus, bool terminator, uint context)
     {
         var connection = _connection;
@@ -810,8 +818,22 @@ public sealed class VoiceSession : IDisposable
             return;
         if (connection.User(session)?.Name is { } cid && _rangePolicy.TryGetValue(cid, out var allow) && !allow)
             return;
-        bool com1, com2;
-        double gain;
+        if (!Route(context, out _, out _, out _))
+            return;
+        try
+        {
+            _streams.GetOrAdd(session, _ => new ReceiveStream())
+                .Put(opus, frameNumber, context, terminator, Stopwatch.GetElapsedTime(0).TotalSeconds);
+        }
+        catch (Exception e)
+        {
+            Log.Warning($"failed to buffer the received audio: {e.Message}");
+        }
+    }
+
+    /// <summary>这个 context 的语音该进哪个电台、按多大音量。两个电台都不收返回 false。</summary>
+    private bool Route(uint context, out bool com1, out bool com2, out double gain)
+    {
         lock (_listenerLock)
         {
             // Mumble 服务器已经按频道和 listener 权限过滤了下发的语音。不要再用本地
@@ -823,15 +845,54 @@ public sealed class VoiceSession : IDisposable
             com2 = _com2Receive && _com2 is not null && channel == _com2;
             gain = ReceiveGain(com1, _com1Volume, com2, _com2Volume);
         }
-        if (!com1 && !com2)
+        return com1 || com2;
+    }
+
+    /// <summary>
+    /// 播放线程：每 5 ms 把各人到期的包解出来（缺包用 PLC 补），交给混音器。解码不在声卡回调里做，
+    /// 声卡回调（<see cref="RxMixer"/>）照旧只拿现成的 PCM。
+    /// </summary>
+    private void PlayoutLoop()
+    {
+        while (_running)
+        {
+            Thread.Sleep(5);
+            var now = Stopwatch.GetElapsedTime(0).TotalSeconds;
+            foreach (var (session, stream) in _streams)
+            {
+                List<PlayoutChunk> chunks;
+                try
+                {
+                    chunks = stream.Playout(now);
+                }
+                catch (Exception e)
+                {
+                    Log.Warning($"failed to decode the received audio: {e.Message}");
+                    continue;
+                }
+                foreach (var chunk in chunks)
+                    Deliver(session, chunk);
+            }
+        }
+    }
+
+    private void Deliver(uint session, PlayoutChunk chunk)
+    {
+        var connection = _connection;
+        if (connection is null)
+            return;
+        if (chunk.Pcm.Length == 0)
+        {
+            // 空的停话标记：不亮 RX 灯、不出声，只给已经排进混音器的尾巴淡出
+            if (chunk.Ending)
+                _audio.FadeOut(session);
+            return;
+        }
+        // 到期时再按当前的电台设置分一次：缓冲的这几十毫秒里换了频率、关了接收，就不再播
+        if (!Route(chunk.Context, out var com1, out var com2, out var gain))
             return;
         try
         {
-            var decoder = _decoders.GetOrAdd(session, _ => new OpusDecoder());
-            var pcm = new short[OpusDecoder.MaxFrameSamples];
-            var samples = decoder.Decode(opus, pcm);
-            if (samples <= 0)
-                return;
             Interlocked.Exchange(ref _lastRx, Stopwatch.GetTimestamp());
             lock (_radioReceiving)
             {
@@ -857,8 +918,8 @@ public sealed class VoiceSession : IDisposable
             if (gain <= 0.0)
                 return;   // 机模里把这个电台的音量拧到底了：照样亮 RX 灯，但不出声
             if (gain < 0.999)
-                Scale(pcm.AsSpan(0, samples), gain);
-            _audio.Play(session, pcm.AsSpan(0, samples));
+                Scale(chunk.Pcm, gain);
+            _audio.Play(session, chunk.Pcm);
         }
         catch (Exception e)
         {
