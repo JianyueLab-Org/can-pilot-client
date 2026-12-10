@@ -17,6 +17,7 @@
                          Text="{Binding TypeCode}"
                          ItemsSource="{Binding TypeCodes}"
                          FilterMode="StartsWithOrdinal"
+                         MaxDropDownHeight="240"
                          PlaceholderText="B738" />
       </StackPanel>
       <StackPanel Grid.Column="2">
