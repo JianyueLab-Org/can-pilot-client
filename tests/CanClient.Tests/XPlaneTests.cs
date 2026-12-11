@@ -136,6 +136,33 @@ public class XPlaneTests
         Assert.Contains("com2_frequency_hz_833", Encoding.ASCII.GetString(command.Buffer));
     }
 
+    [Theory]
+    [InlineData("47900\n", 47900)]
+    [InlineData(" 51900 ", 51900)]
+    [InlineData("", XPlaneInstallation.DefaultPluginPort)]
+    [InlineData("0", XPlaneInstallation.DefaultPluginPort)]
+    [InlineData("70000", XPlaneInstallation.DefaultPluginPort)]
+    [InlineData("abc", XPlaneInstallation.DefaultPluginPort)]
+    [InlineData(null, XPlaneInstallation.DefaultPluginPort)]
+    public void PluginPortFileFallsBackToDefault(string? text, int expected) =>
+        Assert.Equal(expected, XPlaneInstallation.ParsePluginPort(text));
+
+    [Fact]
+    public void PluginPortComesFromThePluginsPortFile()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "can-xp-port-" + Guid.NewGuid().ToString("N"));
+        var plugin = Path.Combine(root, "Resources", "plugins", "XPC_for_CAN");
+        try
+        {
+            Directory.CreateDirectory(plugin);
+            // 插件没在运行（没有 port.txt）：默认端口
+            Assert.Equal(XPlaneInstallation.DefaultPluginPort, XPlaneInstallation.PluginPort(root));
+            File.WriteAllText(Path.Combine(plugin, "port.txt"), "47900\n");
+            Assert.Equal(47900, XPlaneInstallation.PluginPort(root));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     [Fact]
     public void TrafficBridgeFragmentsUnicodeAndKeepsPluginFields()
     {

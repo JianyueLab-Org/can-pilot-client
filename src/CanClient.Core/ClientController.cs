@@ -64,7 +64,7 @@ public sealed class ClientController : IDisposable
     private readonly InjectionLoop _injectionLoop;
     private readonly Dictionary<string, (ModelMatchResult Result, string Equipment, string Airline)> _models = new(StringComparer.Ordinal);
     private TrafficInjector? _injector;
-    private readonly XPlaneTrafficBridge _xplaneTraffic = new();
+    private readonly XPlaneTrafficBridge _xplaneTraffic;
     private volatile IReadOnlyList<TrafficEntry>? _plannedEntries;
     private volatile Dictionary<string, string>? _plannedModels;
     private (double Lat, double Lon)? _origin;
@@ -93,6 +93,7 @@ public sealed class ClientController : IDisposable
     public ClientController(AppSettings settings)
     {
         Settings = settings;
+        _xplaneTraffic = new XPlaneTrafficBridge(() => Settings.XPlanePath);
         Sim = new SimulatorConnection(settings);
         Models = new ModelMatchingService(settings);
         Models.RulesChanged += InvalidateModels;

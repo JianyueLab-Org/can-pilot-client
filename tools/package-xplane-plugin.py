@@ -1,28 +1,35 @@
-"""Extract only the pinned native X-Plane plugin; never bundle the Python client.
+"""Build the native X-Plane plugin from native/xplane-plugin and pack native/XPC_for_CAN-plugin.zip.
 
-The pinned source release only ships the Windows plugin (64/win.xpl). macOS and Linux builds of the same
-plugin (64/mac.xpl, 64/lin.xpl) are built from can-xplane-client's native_plugin and added with
---mac-xpl / --lin-xpl. --add-only adds them to the committed archive without downloading the release again.
+    python tools/package-xplane-plugin.py --sdk C:/SDK/XPSDK430        build win.xpl with CMake, then pack
+    python tools/package-xplane-plugin.py --win-xpl path/to/win.xpl     pack an already built win.xpl
+
+macOS and Linux builds of the same plugin (64/mac.xpl, 64/lin.xpl) are added with --mac-xpl / --lin-xpl.
+--add-only adds them to the committed archive without rebuilding win.xpl.
+This is a build-time helper; Python is not needed to run the client.
 """
-import hashlib
-import io
 import argparse
+import os
 import subprocess
-import tempfile
 from pathlib import Path
-import urllib.request
 import zipfile
 
-URL = "https://github.com/JianyueLab-Org/can-xplane-client/releases/download/v0.0.1/xpc-for-can-0.0.1-win-x64.zip"
-SHA256 = "ebed57dc965b5e3e74de1946313066022022cc5d0d6732d9373eeb1345ff56bc"
 ROOT = Path(__file__).resolve().parents[1]
+SOURCE = ROOT / "native" / "xplane-plugin"
+BUILD = SOURCE / "build"
 OUTPUT = ROOT / "native" / "XPC_for_CAN-plugin.zip"
-PREFIX = "xpc-for-can-0.0.1-win-x64/native_plugin/"
+
+
+def build_windows(sdk: Path) -> Path:
+    subprocess.run(["cmake", "-S", str(SOURCE), "-B", str(BUILD), "-A", "x64", f"-DXPLANE_SDK={sdk}"], check=True)
+    subprocess.run(["cmake", "--build", str(BUILD), "--config", "Release"], check=True)
+    return BUILD / "Release" / "win.xpl"
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--source", type=Path, help="Local copy of the pinned release zip (gh release download also works)")
+    parser.add_argument("--sdk", type=Path, default=os.environ.get("XPLANE_SDK"),
+                        help="X-Plane SDK root, to build win.xpl (default: $XPLANE_SDK)")
+    parser.add_argument("--win-xpl", type=Path, help="Already built Windows plugin, stored as XPC_for_CAN/64/win.xpl")
     parser.add_argument("--mac-xpl", type=Path, help="macOS build of the plugin, stored as XPC_for_CAN/64/mac.xpl")
     parser.add_argument("--lin-xpl", type=Path, help="Linux build of the plugin, stored as XPC_for_CAN/64/lin.xpl")
     parser.add_argument("--add-only", action="store_true",
@@ -43,26 +50,18 @@ def main():
                 output.writestr(name, data)
         print(OUTPUT)
         return
-    if args.source:
-        data = args.source.read_bytes()
+    if args.win_xpl:
+        win = args.win_xpl
+    elif args.sdk:
+        win = build_windows(Path(args.sdk))
     else:
-        try:
-            with urllib.request.urlopen(URL, timeout=120) as response:
-                data = response.read()
-        except urllib.error.HTTPError:
-            # Private repositories return 404 to anonymous downloads; reuse gh authentication.
-            with tempfile.TemporaryDirectory() as temporary:
-                subprocess.run(["gh", "release", "download", "v0.0.1", "--repo", "JianyueLab-Org/can-xplane-client",
-                                "--pattern", "xpc-for-can-0.0.1-win-x64.zip", "--dir", temporary], check=True)
-                data = (Path(temporary) / "xpc-for-can-0.0.1-win-x64.zip").read_bytes()
-    if hashlib.sha256(data).hexdigest() != SHA256:
-        raise RuntimeError("X-Plane source release checksum mismatch")
-    with zipfile.ZipFile(io.BytesIO(data)) as source, zipfile.ZipFile(OUTPUT, "w", zipfile.ZIP_DEFLATED) as output:
-        for name in source.namelist():
-            if name.startswith(PREFIX) and not name.endswith("/"):
-                output.writestr(name[len(PREFIX):], source.read(name))
+        raise SystemExit("Give --sdk (or set XPLANE_SDK) to build win.xpl, or --win-xpl to pack a built one")
+    with zipfile.ZipFile(OUTPUT, "w", zipfile.ZIP_DEFLATED) as output:
+        output.writestr("XPC_for_CAN/64/win.xpl", win.read_bytes())
         for name, binary in extra.items():
             output.writestr(name, binary)
+        for name in ("Doc8643.txt", "related.txt"):
+            output.write(SOURCE / "LegacyData" / name, f"XPC_for_CAN/LegacyData/{name}")
         output.write(ROOT / "native" / "XPLANE-NOTICES.md", "XPC_for_CAN/NOTICES.md")
     print(OUTPUT)
 
