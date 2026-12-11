@@ -48,7 +48,7 @@ macOS / Linux 同样是自包含单文件发布。macOS 输出仅支持 Apple Si
   - Fedora：`sudo dnf install libicu fontconfig libX11 libICE libSM libXi libXcursor libXrandr google-noto-sans-cjk-fonts`
   - 不支持 musl 发行版（如 Alpine）。
 - **macOS 首次打开**：发布包未经 Apple 公证，解压后执行一次 `xattr -dr com.apple.quarantine "/Applications/CAN Pilot.app"`；麦克风权限在第一次连语音时弹出。
-- **X-Plane 交通插件**：插件包目前只有 Windows 版 `64/win.xpl`。macOS / Linux 需要从 `native/xplane-plugin` 构建 `mac.xpl` / `lin.xpl` 后加入插件包（见下文“X-Plane 接入”）；在此之前这两个平台可以正常联飞、语音、收发消息，但看不到他机，安装插件时会提示插件包缺少本平台版本。
+- **X-Plane 交通插件**：插件包目前只有 Windows 版 `64/win.xpl`。`native/xplane-plugin` 的 CMake 工程目前只编 Windows；macOS / Linux 要先给它补上对应的构建目标，编出 `mac.xpl` / `lin.xpl` 后加入插件包（见下文“X-Plane 接入”）；在此之前这两个平台可以正常联飞、语音、收发消息，但看不到他机，安装插件时会提示插件包缺少本平台版本。
 
 ### 自动发布
 
@@ -142,7 +142,7 @@ X-Plane 自带 UDP RREF/DREF 提供本机状态和控制；本机原生 `XPC_for
 python tools/package-xplane-plugin.py --sdk "路径/X-Plane SDK"
 ```
 
-macOS / Linux 版插件从同一份 `native/xplane-plugin` 源码构建，再加入已提交的插件包（不重新编译 win.xpl）：
+macOS / Linux 版插件（`CMakeLists.txt` 补上这两个平台的构建目标之后）从同一份 `native/xplane-plugin` 源码编出，再加入已提交的插件包（不重新编译 win.xpl）：
 
 ```bash
 python tools/package-xplane-plugin.py --add-only --mac-xpl 路径/mac.xpl --lin-xpl 路径/lin.xpl

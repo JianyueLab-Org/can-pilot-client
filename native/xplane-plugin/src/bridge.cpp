@@ -163,13 +163,29 @@ namespace XpcNative
         }
     } // namespace
 
+    namespace
+    {
+        //! A real frame is a few fragments (63 aircraft and a CSL path); more
+        //! is a broken or hostile sender, and would keep fragments in memory.
+        constexpr int kMaxFragments = 64;
+
+        //! A header number as an int, or `fallback` when it is not an integer
+        //! in [low, high]: casting an out-of-range double is undefined.
+        int headerInt(const json &header, const char *key, int fallback, int low, int high)
+        {
+            const double value = number(header, key, std::nan(""));
+            if (!std::isfinite(value) || value != std::floor(value) || value < low || value > high) { return fallback; }
+            return static_cast<int>(value);
+        }
+    } // namespace
+
     std::optional<std::string> Reassembler::feed(const std::string &packet)
     {
         json header = json::parse(packet, nullptr, false);
         if (header.is_discarded() || !header.is_object()) { return std::nullopt; }
         if (number(header, "v", -1) != kProtocolVersion) { return std::nullopt; }
 
-        const int sequence = static_cast<int>(number(header, "seq", 0)) & 0xFFFF;
+        const int sequence = headerInt(header, "seq", 0, 0, 0xFFFF);
         if (!m_sequence || sequence != *m_sequence)
         {
             // 16-bit wrap: only a sequence that moves forward starts a new
@@ -181,11 +197,12 @@ namespace XpcNative
             }
             m_sequence = sequence;
             m_parts.clear();
-            m_total = std::max(1, static_cast<int>(number(header, "total", 1)));
+            m_total = headerInt(header, "total", 0, 1, kMaxFragments);
         }
 
-        const int part = static_cast<int>(number(header, "part", -1));
-        if (part < 0 || part >= m_total) { return std::nullopt; }
+        if (m_total <= 0) { return std::nullopt; } // frame announced a bad fragment count: drop it all
+        const int part = headerInt(header, "part", -1, 0, m_total - 1);
+        if (part < 0) { return std::nullopt; }
         const std::string data = text(header, "data");
         m_parts[part] = base64Decode(data);
         if (static_cast<int>(m_parts.size()) < m_total) { return std::nullopt; }
