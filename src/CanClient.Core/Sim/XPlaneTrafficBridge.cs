@@ -7,12 +7,27 @@ using CanClient.Core.Util;
 namespace CanClient.Core.Sim;
 
 /// <summary>复用 XPC_for_CAN 原生插件 v3 协议，传入客户端已经积分好的 pose，由插件匹配 CSL、贴地和填充 TCAS。</summary>
-public sealed class XPlaneTrafficBridge : IDisposable
+/// <param name="xplanePath">设置里的 X-Plane 目录（可以为空），用来找插件写的 port.txt。</param>
+public sealed class XPlaneTrafficBridge(Func<string> xplanePath) : IDisposable
 {
+    private static readonly TimeSpan PortRefresh = TimeSpan.FromSeconds(2);
     private readonly UdpClient _udp = new(AddressFamily.InterNetwork);
     private readonly object _gate = new();
     private int _sequence;
     private bool _disposed;
+    private int _port = XPlaneInstallation.DefaultPluginPort;
+    private DateTime _portRead;
+
+    /// <summary>每帧都发，port.txt 只隔几秒读一次；插件换了端口（X-Plane 重启）最多晚 2 秒跟上。</summary>
+    private int Port()
+    {
+        var now = DateTime.UtcNow;
+        if (now - _portRead < PortRefresh) return _port;
+        _portRead = now;
+        var port = XPlaneInstallation.PluginPort(xplanePath());
+        if (port != _port) Log.For("xp-traffic").Info($"native plugin listens on 127.0.0.1:{port}");
+        return _port = port;
+    }
     public static byte[][] Encode(object message, int sequence)
     {
         var raw = JsonSerializer.SerializeToUtf8Bytes(message);
@@ -54,8 +69,9 @@ public sealed class XPlaneTrafficBridge : IDisposable
             if (_disposed) return;
             try
             {
+                var port = Port();
                 foreach (var packet in Encode(Frame(entries, own, csl), ++_sequence))
-                    _udp.Send(packet, host, 49900);
+                    _udp.Send(packet, host, port);
             }
             catch (SocketException e) { Log.For("xp-traffic").Debug($"plugin send failed: {e.Message}"); }
         }

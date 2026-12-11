@@ -122,6 +122,34 @@ public static class XPlaneInstallation
         catch (UnauthorizedAccessException) { }
         return result.Distinct(StringComparer.Ordinal).ToArray();
     }
+    /// <summary>原生插件默认监听的本机 UDP 端口。</summary>
+    public const int DefaultPluginPort = 49900;
+
+    /// <summary>
+    /// 插件实际监听的端口。49900 被 Windows 保留（Hyper-V / WSL / Docker 通过 winnat 占的排除范围）或被别的程序占用时，
+    /// 插件会换端口，并写到 Resources/plugins/XPC_for_CAN/port.txt；装了几个 X-Plane 时取最近写的那个。
+    /// 没有这个文件（插件没在运行、旧版插件）就用默认端口。
+    /// </summary>
+    public static int PluginPort(string configured)
+    {
+        var newest = Roots(configured)
+            .Select(root => new FileInfo(Path.Combine(root, "Resources", "plugins", "XPC_for_CAN", "port.txt")))
+            .Where(file => file.Exists)
+            .OrderByDescending(file => file.LastWriteTimeUtc)
+            .FirstOrDefault();
+        return newest is null ? DefaultPluginPort : ParsePluginPort(ReadPortFile(newest.FullName));
+    }
+
+    private static string? ReadPortFile(string path)
+    {
+        try { return File.ReadAllText(path); }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+    }
+
+    internal static int ParsePluginPort(string? text) =>
+        int.TryParse(text?.Trim(), out var port) && port is > 0 and <= 65535 ? port : DefaultPluginPort;
+
     public static string PluginArchive => Path.Combine(AppPaths.ResourceDirectory, "XPC_for_CAN-plugin.zip");
     public static void InstallPlugin(string xplane)
     {
