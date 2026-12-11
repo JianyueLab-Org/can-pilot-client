@@ -14,9 +14,9 @@
 # Linux x64（通用 tar.gz）。macOS / Linux 只接 X-Plane。
 # PR 也跑全部测试、打包和启动冒烟测试，只是不发版。
 #
-# X-Plane 原生插件包 native/XPC_for_CAN-plugin.zip 直接放在仓库里：它来自私有仓库
-# can-xplane-client 的固定发布包，CI 的 GITHUB_TOKEN 读不到别的私有仓库。换插件版本时
-# 在本地用 tools/package-xplane-plugin.py 重新打包再提交。
+# X-Plane 原生插件包 native/XPC_for_CAN-plugin.zip 直接放在仓库里：它由 native/xplane-plugin
+# 编译，需要 X-Plane SDK，CI 上没有。改了插件源码后在本地用
+# tools/package-xplane-plugin.py --sdk <SDK> 重新编译打包再提交。
 
 name: 编译与发布
 

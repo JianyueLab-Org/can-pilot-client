@@ -168,7 +168,7 @@ PLUGIN_API int XPluginEnable()
         WARNING_LOG("AI aircraft are held by '" + owner + "'; traffic is drawn but TCAS may not show it");
     }
 
-    g_bridge = std::make_unique<XpcNative::CBridge>();
+    g_bridge = std::make_unique<XpcNative::CBridge>(g_pluginDir);
     g_lastFrame = -1.0;
 
     XPLMMenuID plugins = XPLMFindPluginsMenu();

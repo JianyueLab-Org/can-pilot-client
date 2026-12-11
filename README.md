@@ -48,7 +48,7 @@ macOS / Linux 同样是自包含单文件发布。macOS 输出仅支持 Apple Si
   - Fedora：`sudo dnf install libicu fontconfig libX11 libICE libSM libXi libXcursor libXrandr google-noto-sans-cjk-fonts`
   - 不支持 musl 发行版（如 Alpine）。
 - **macOS 首次打开**：发布包未经 Apple 公证，解压后执行一次 `xattr -dr com.apple.quarantine "/Applications/CAN Pilot.app"`；麦克风权限在第一次连语音时弹出。
-- **X-Plane 交通插件**：固定的 `v0.0.1` 插件发布包只有 Windows 版 `64/win.xpl`。macOS / Linux 需要从 can-xplane-client 的 `native_plugin` 构建 `mac.xpl` / `lin.xpl` 后加入插件包（见下文“X-Plane 接入”）；在此之前这两个平台可以正常联飞、语音、收发消息，但看不到他机，安装插件时会提示插件包缺少本平台版本。
+- **X-Plane 交通插件**：插件包目前只有 Windows 版 `64/win.xpl`。macOS / Linux 需要从 `native/xplane-plugin` 构建 `mac.xpl` / `lin.xpl` 后加入插件包（见下文“X-Plane 接入”）；在此之前这两个平台可以正常联飞、语音、收发消息，但看不到他机，安装插件时会提示插件包缺少本平台版本。
 
 ### 自动发布
 
@@ -132,17 +132,17 @@ dotnet test tests/CanClient.Tests --filter FullyQualifiedName~VoiceLifetimeTests
 
 **同时开启两个模拟器**：自动模式同时收到 MSFS 和 X-Plane 的有效数据时，主页才出现“选择本次模拟器”下拉框；连接联飞前需明确选择其中一个。只开一个时不显示该控件，自动接入。已连飞时保持原模拟器、选择框禁用；需要切换时先断开网络再选择。关闭其中一个后选择框自动隐藏；下次重新出现双模拟器时重新选择。手动指定 MSFS / XPlane 模式时不提示选择。
 
-X-Plane 自带 UDP RREF/DREF 提供本机状态和控制；本机原生 `XPC_for_CAN` 插件使用 v3 UDP 49900 协议接收已积分的交通位姿，负责 CSL 机型/航司/涂装匹配、贴地和 TCAS（最多 63 架）。插件没有逐架生成回执，航空器列表据实显示“已发送至插件”，不伪报已生成。
+X-Plane 自带 UDP RREF/DREF 提供本机状态和控制；本机原生 `XPC_for_CAN` 插件使用 v3 UDP 协议（默认 127.0.0.1:49900；被 Windows 保留或占用时插件换端口并写入 `XPC_for_CAN/port.txt`，客户端自动读取）接收已积分的交通位姿，负责 CSL 机型/航司/涂装匹配、贴地和 TCAS（最多 63 架）。插件没有逐架生成回执，航空器列表据实显示“已发送至插件”，不伪报已生成。
 
 客户端与 X-Plane 在同一台电脑运行。默认自动发现信标，失败时尝试 `127.0.0.1:49000`；也可配置本机 UDP 地址和端口。MSFS 继续使用 SimConnect、原有模型扫描和 VMR 匹配。
 
-插件包固定复用 X-Plane 仓库 `v0.0.1` 的原生插件，校验完整发布包 SHA256 后只提取插件文件；来源、协议、源码及许可证见 `native/XPLANE-NOTICES.md`。打好的插件包已提交在 `native/` 下，构建不需要再下载；只有换插件版本时才需要重新打包（需要 Python，私有仓库下载需要 `gh` 登录），再提交新的压缩包：
+插件源码在 `native/xplane-plugin`（从已归档的 can-xplane-client 迁来，编译方法见其 README）；来源、协议及许可证见 `native/XPLANE-NOTICES.md`。打好的插件包已提交在 `native/` 下，构建客户端不需要 X-Plane SDK；改了插件源码后重新编译打包（需要 Python、CMake、MSVC 和 X-Plane SDK），再提交新的压缩包：
 
 ```powershell
-python tools/package-xplane-plugin.py --source "路径/xpc-for-can-0.0.1-win-x64.zip"
+python tools/package-xplane-plugin.py --sdk "路径/X-Plane SDK"
 ```
 
-macOS / Linux 版插件从同一份 `native_plugin` 源码构建，再加入已提交的插件包（不重新下载）：
+macOS / Linux 版插件从同一份 `native/xplane-plugin` 源码构建，再加入已提交的插件包（不重新编译 win.xpl）：
 
 ```bash
 python tools/package-xplane-plugin.py --add-only --mac-xpl 路径/mac.xpl --lin-xpl 路径/lin.xpl

@@ -24,8 +24,14 @@
 
 #include <nlohmann/json.hpp>
 
+#include <XPLMProcessing.h>
+
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 
 using json = nlohmann::json;
 
@@ -225,49 +231,149 @@ namespace XpcNative
         return frame;
     }
 
-    CBridge::CBridge() : m_socket(kInvalidSocket)
+    namespace
+    {
+        int lastSocketError()
+        {
+#ifdef _WIN32
+            return WSAGetLastError();
+#else
+            return errno;
+#endif
+        }
+
+        //! Why a bind failed, for the log: the cause decides what the user has to do
+        std::string describeBindError(int error)
+        {
+            std::string text = "error " + std::to_string(error);
+#ifdef _WIN32
+            if (error == WSAEACCES)
+            {
+                text += ", the port is reserved by Windows (see: netsh int ipv4 show excludedportrange protocol=udp)";
+            }
+            else if (error == WSAEADDRINUSE) { text += ", another program is using the port"; }
+#else
+            if (error == EADDRINUSE) { text += ", another program is using the port"; }
+            else if (error == EACCES) { text += ", permission denied"; }
+#endif
+            return text;
+        }
+
+        //! pluginDir is UTF-8 (XPLM_USE_NATIVE_PATHS); narrow fopen would mangle non-ASCII on Windows
+        std::filesystem::path portFilePath(const std::string &pluginDir)
+        {
+            const std::string path = pluginDir + "/" + kPortFile;
+#if defined(__cpp_char8_t)
+            return std::filesystem::path(std::u8string(path.begin(), path.end()));
+#else
+            return std::filesystem::u8path(path);
+#endif
+        }
+
+        std::string portLabel(int port) { return port ? std::to_string(port) : std::string("a system-assigned port"); }
+    } // namespace
+
+    CBridge::CBridge(const std::string &pluginDir) : m_socket(kInvalidSocket), m_pluginDir(pluginDir)
     {
 #ifdef _WIN32
         WSADATA data {};
         WSAStartup(MAKEWORD(2, 2), &data);
-        SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-        if (s == INVALID_SOCKET) { return; }
-        m_socket = static_cast<uintptr_t>(s);
-#else
-        m_socket = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-        if (m_socket < 0)
+#endif
+        if (!open()) { m_lastAttempt = XPLMGetElapsedTime(); }
+    }
+
+    bool CBridge::open()
+    {
+        std::vector<int> ports { kPluginPort };
+        ports.insert(ports.end(), std::begin(kFallbackPorts), std::end(kFallbackPorts));
+        // The first failure is always logged; once the bridge has given up,
+        // the retries stay quiet until one of them works.
+        const bool quiet = m_lastAttempt >= 0;
+        for (size_t i = 0; i < ports.size(); ++i)
         {
-            m_socket = kInvalidSocket;
-            return;
-        }
-#endif
-        sockaddr_in address {};
-        address.sin_family = AF_INET;
-        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        address.sin_port = htons(kPluginPort);
+            const int wanted = ports[i];
 #ifdef _WIN32
-        const bool bound = bind(static_cast<SOCKET>(m_socket), reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0;
+            SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+            if (s == INVALID_SOCKET)
+            {
+                if (!quiet) { ERROR_LOG("could not create a UDP socket: " + describeBindError(lastSocketError())); }
+                return false;
+            }
+            m_socket = static_cast<uintptr_t>(s);
 #else
-        const bool bound = bind(m_socket, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0;
+            m_socket = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+            if (m_socket < 0)
+            {
+                m_socket = kInvalidSocket;
+                if (!quiet) { ERROR_LOG("could not create a UDP socket: " + describeBindError(lastSocketError())); }
+                return false;
+            }
 #endif
-        if (!bound)
+            sockaddr_in address {};
+            address.sin_family = AF_INET;
+            address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            address.sin_port = htons(static_cast<uint16_t>(wanted));
+#ifdef _WIN32
+            const bool bound = bind(static_cast<SOCKET>(m_socket), reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0;
+#else
+            const bool bound = bind(m_socket, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0;
+#endif
+            if (!bound)
+            {
+                const int error = lastSocketError();
+                close();
+                if (!quiet)
+                {
+                    const std::string next = i + 1 < ports.size() ? "; trying " + portLabel(ports[i + 1]) : "";
+                    WARNING_LOG("could not bind 127.0.0.1:" + portLabel(wanted) + " (" + describeBindError(error) + ")" + next);
+                }
+                continue;
+            }
+
+            sockaddr_in actual {};
+#ifdef _WIN32
+            int length = sizeof(actual);
+            getsockname(static_cast<SOCKET>(m_socket), reinterpret_cast<sockaddr *>(&actual), &length);
+            u_long nonblocking = 1;
+            ioctlsocket(static_cast<SOCKET>(m_socket), FIONBIO, &nonblocking);
+#else
+            socklen_t length = sizeof(actual);
+            getsockname(m_socket, reinterpret_cast<sockaddr *>(&actual), &length);
+            fcntl(m_socket, F_SETFL, O_NONBLOCK);
+#endif
+            m_port = ntohs(actual.sin_port);
+            m_lastAttempt = -1.0;
+            writePortFile();
+            INFO_LOG("listening for the XPC client on 127.0.0.1:" + std::to_string(m_port) +
+                     (m_port == kPluginPort ? "" : " (fallback; clients read it from " + m_pluginDir + "/" + kPortFile + ")"));
+            return true;
+        }
+        if (!quiet) { ERROR_LOG("could not bind any port; traffic cannot be received. Retrying every 5 s"); }
+        return false;
+    }
+
+    void CBridge::writePortFile() const
+    {
+        if (m_pluginDir.empty()) { return; }
+        std::ofstream file(portFilePath(m_pluginDir), std::ios::trunc);
+        file << m_port << "\n";
+        if (!file)
         {
-            ERROR_LOG("could not bind 127.0.0.1:" + std::to_string(kPluginPort) +
-                      " - is the old Python plugin (PI_XpcTraffic.py) still installed?");
-            close();
-            return;
+            WARNING_LOG("could not write " + m_pluginDir + "/" + kPortFile + "; clients will assume port " +
+                        std::to_string(kPluginPort));
         }
-#ifdef _WIN32
-        u_long nonblocking = 1;
-        ioctlsocket(static_cast<SOCKET>(m_socket), FIONBIO, &nonblocking);
-#else
-        fcntl(m_socket, F_SETFL, O_NONBLOCK);
-#endif
-        INFO_LOG("listening for the XPC client on 127.0.0.1:" + std::to_string(kPluginPort));
+    }
+
+    void CBridge::removePortFile() const
+    {
+        if (m_pluginDir.empty()) { return; }
+        std::error_code ec;
+        std::filesystem::remove(portFilePath(m_pluginDir), ec);
     }
 
     CBridge::~CBridge()
     {
+        if (isOpen()) { removePortFile(); }
         close();
 #ifdef _WIN32
         WSACleanup();
@@ -290,7 +396,16 @@ namespace XpcNative
     std::optional<Frame> CBridge::poll()
     {
         std::optional<Frame> newest;
-        if (!isOpen()) { return newest; }
+        if (!isOpen())
+        {
+            const double now = XPLMGetElapsedTime();
+            if (m_lastAttempt < 0 || now - m_lastAttempt < 5.0) { return newest; }
+            if (!open())
+            {
+                m_lastAttempt = now;
+                return newest;
+            }
+        }
         static thread_local std::vector<char> buffer(65536);
         for (int i = 0; i < 1024; ++i)
         {

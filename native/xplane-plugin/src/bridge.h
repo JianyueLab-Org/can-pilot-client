@@ -28,7 +28,14 @@ namespace XpcNative
 {
     //! Must equal bridge.PROTOCOL_VERSION in xpc/bridge.py
     constexpr int kProtocolVersion = XPC_BRIDGE_PROTOCOL;
+    //! The port clients send to. If Windows has reserved it (Hyper-V / WSL /
+    //! Docker take blocks of ports through winnat, 49808-49907 has been seen)
+    //! or another program holds it, the bridge falls back to the ports after
+    //! it, and last to one the system picks. The port in use is written to
+    //! <plugin>/port.txt for the client to read.
     constexpr int kPluginPort = 49900;
+    constexpr int kFallbackPorts[] = { 47900, 45900, 43900, 41900, 0 };
+    constexpr const char *kPortFile = "port.txt";
 
     //! A decoded frame from the client
     struct Frame
@@ -58,16 +65,27 @@ namespace XpcNative
     class CBridge
     {
     public:
-        CBridge();
+        //! pluginDir: where port.txt goes
+        explicit CBridge(const std::string &pluginDir);
         ~CBridge();
 
         bool isOpen() const;
+        int port() const { return m_port; }
 
         //! Drain the socket; returns the newest complete frame, if any arrived
         std::optional<Frame> poll();
 
     private:
+        //! Binds the first free port; false if none could be bound
+        bool open();
         void close();
+        void writePortFile() const;
+        void removePortFile() const;
+
+        std::string m_pluginDir;
+        int m_port = 0;
+        //! XPLMGetElapsedTime() of the last failed open(), to retry every few seconds
+        double m_lastAttempt = -1.0;
 
 #ifdef _WIN32
         uintptr_t m_socket;

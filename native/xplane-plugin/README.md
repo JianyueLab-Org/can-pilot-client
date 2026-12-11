@@ -3,7 +3,10 @@
 他机由这个插件画进 X-Plane。它是 X-Plane 直接加载的 `.xpl`，**不需要 XPPython3**，
 也不需要 Python。渲染部分照搬 [swift](https://github.com/swift-project/pilotclient)
 的 xswiftbus：模型的加载、匹配、绘制、TCAS 都交给 swift 用的 xplanemp2，客户端
-（`xpc-for-can.exe`）只负责把网络上的飞机经本机 UDP 交给它。
+（CAN Pilot Client 的 `can-pilot.exe`）只负责把网络上的飞机经本机 UDP 交给它。
+
+源码原在已归档的 [can-xplane-client](https://github.com/JianyueLab-Org/can-xplane-client)
+（`native_plugin/`，commit `815c842`），现在在本仓库 `native/xplane-plugin/` 维护。
 
 支持 X-Plane 11.50 以上和 X-Plane 12，Windows。
 
@@ -33,6 +36,11 @@ X-Plane 12/
 **旧的 Python 插件必须删掉**：
 `Resources/plugins/PythonPlugins/PI_XpcTraffic.py`。它和原生插件抢同一个端口
 （127.0.0.1:49900），谁先起来谁收数据，另一个一架飞机也画不出来。
+
+**端口**：插件默认监听 127.0.0.1:49900。这个端口被 Windows 保留（Hyper-V / WSL /
+Docker 通过 winnat 保留整段端口，`netsh int ipv4 show excludedportrange protocol=udp`
+能看到）或被别的程序占用时，插件依次换 47900、45900、43900、41900，最后用系统分配的端口，
+并把实际端口写进 `XPC_for_CAN/port.txt`；客户端读这个文件，不用手动设置。
 
 ## 2. 放 CSL 模型（以 X-CSL 为例）
 
@@ -133,7 +141,9 @@ XPC for CAN: added CES2345 (A320/CES) as A320 A320_CES                  ← 每�
 | Log.txt 里看到的 | 原因 | 怎么办 |
 |---|---|---|
 | 没有任何 `XPC for CAN` | 插件没被加载 | 检查是不是 `plugins\XPC_for_CAN\64\win.xpl` 这个路径；在 插件 → 插件管理 里看是否被禁用 |
-| `could not bind 127.0.0.1:49900` | 旧的 Python 插件还在 | 删掉 `PythonPlugins\PI_XpcTraffic.py`，重启 X-Plane |
+| `could not bind 127.0.0.1:49900 (error 10013, … reserved by Windows …); trying 47900` | 49900 在 Windows 的端口排除范围里 | 不用处理：插件换了端口，下一行 `listening … (fallback …)` 就是新端口，客户端自动跟上 |
+| `could not bind 127.0.0.1:49900 (error 10048, another program …)` | 有程序占着 49900（多半是旧的 Python 插件） | 插件会换端口；旧插件 `PythonPlugins\PI_XpcTraffic.py` 仍应删掉 |
+| `could not bind any port` | 一个端口都绑不上 | 插件每 5 秒重试；检查安全软件是否拦截了 X-Plane 的网络 |
 | `could not initialise the renderer` | 缺 `LegacyData` | 把 `LegacyData` 文件夹放回 `XPC_for_CAN` 下 |
 | `no CSL package (xsb_aircraft.txt) found below …` | 选的目录下面没有模型包 | 换成装 X-CSL 时选的那个目录 |
 | `required package … not found` / `problems loading CSL packages` | 包的依赖缺了，或包本身有错 | 整个 X-CSL 原样放，不要拆 |
@@ -145,17 +155,23 @@ XPC for CAN: added CES2345 (A320/CES) as A320 A320_CES                  ← 每�
 
 ## 4. 编译（只有 Windows）
 
-需要 X-Plane SDK 4.x、CMake 3.20+、Visual Studio 2022 或更新（在仓库根执行）：
+需要 X-Plane SDK 4.x、CMake 3.20+、Visual Studio 2022 或更新。在仓库根执行，
+编译并重新生成客户端带的 `native/XPC_for_CAN-plugin.zip`：
 
 ```powershell
-cmake -S native_plugin -B native_plugin/build -DXPLANE_SDK="C:\SDK\XPSDK430" -A x64
-cmake --build native_plugin/build --config Release
+python tools/package-xplane-plugin.py --sdk "C:\SDK\XPSDK430"
+```
+
+只编插件：
+
+```powershell
+cmake -S native/xplane-plugin -B native/xplane-plugin/build -DXPLANE_SDK="C:\SDK\XPSDK430" -A x64
+cmake --build native/xplane-plugin/build --config Release
 ```
 
 产物是一个可以直接拷进 X-Plane 的文件夹：
-`native_plugin/build/package/XPC_for_CAN/`（`64/win.xpl` + `LegacyData/`）。
-`gui.spec` 把它打进客户端，设置里的「安装插件」就是从那里拷的，所以要先编插件、
-再跑 `pyinstaller gui.spec`。
+`native/xplane-plugin/build/package/XPC_for_CAN/`（`64/win.xpl` + `LegacyData/`）。
+客户端设置里的「安装插件」装的是 `native/XPC_for_CAN-plugin.zip`。
 
 ## 5. 代码从哪来
 
@@ -164,7 +180,7 @@ cmake --build native_plugin/build --config Release
 | `xplanemp2/` | swift 的 [xplanemp2](https://github.com/swift-project/xplanemp2)（commit `0f81fd1`，xswiftbus 用的那一份） | MIT，见 `xplanemp2/LICENSE.md` |
 | `LegacyData/` | swift `src/xswiftbus/LegacyData` | 同 swift |
 | `src/traffic.*`、`src/plugin.cpp`、`src/utils.*` | 照 swift `src/xswiftbus/traffic.cpp` 等改写：去掉 D-Bus，换成本机 UDP | GPL-3.0-or-later |
-| `src/bridge.*` | 新写：仓库根 `bridge.py` 的接收端 | GPL-3.0-or-later |
+| `src/bridge.*` | 新写：客户端 `XPlaneTrafficBridge` 的接收端 | GPL-3.0-or-later |
 | `third_party/nlohmann/json.hpp` | nlohmann/json 3.11.3 | MIT |
 
 对 xplanemp2 的改动只有三处，都标了 `XPC for CAN`：
