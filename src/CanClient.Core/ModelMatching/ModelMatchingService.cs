@@ -144,6 +144,11 @@ public sealed class ModelMatchingService
         Matcher.SetSimulator(simulator);
         var config = Config;
         Matcher.DefaultModel = string.IsNullOrWhiteSpace(config.DefaultModel) ? simulator.DefaultModel() : config.DefaultModel;
+        // 旧版本把 2024 被动 AI 机也存进了拉黑名单，读进来时丢掉（见 MarkErroneous）
+        if (simulator == SimulatorType.Msfs2024
+            && config.ErroneousModels.RemoveAll(ModelMatcher.IsMsfs2024PassiveAircraft) > 0
+            && !_detached)
+            _settings.Save();
         Matcher.ClearErroneous(config.ErroneousModels);
         var configuredPath = _settings.SimulatorPathFor(simulator);
         // 老版本只有一个 packages_path，两个 MSFS 共用
@@ -320,6 +325,11 @@ public sealed class ModelMatchingService
     public bool MarkErroneous(string model)
     {
         var added = Matcher.MarkErroneous(model);
+        // 2024 的被动 AI 机是流式下载的：第一次建的时候还没下完、或者模拟器还在加载，也会报 CREATE_OBJECT_FAILED。
+        // 这种失败是暂时的，只在本次运行里拉黑；存了盘就永远用不上了——比如 C152 Aerobat 被拉黑以后，
+        // C172 这类小飞机在同族里一个都找不到，全掉到默认的 E190 上。
+        if (Simulator == SimulatorType.Msfs2024 && ModelMatcher.IsMsfs2024PassiveAircraft(model))
+            return added;
         var config = Config;
         if (!config.ErroneousModels.Contains(model, StringComparer.OrdinalIgnoreCase))
         {

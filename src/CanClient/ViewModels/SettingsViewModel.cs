@@ -84,7 +84,7 @@ public sealed partial class SettingsViewModel : ViewModelBase, IDisposable
         nameof(LastModelScan), nameof(ModelsFound), nameof(ScanProgressText), nameof(IsScanning), nameof(MatchTestResult),
         nameof(MatchTestCallsign), nameof(MatchTestType), nameof(ServerStatus), nameof(SimulatorName), nameof(PackagesInfo),
         nameof(DataInfo), nameof(SoundVolumeText), nameof(XPlaneStatus), nameof(CslStatus), nameof(CanChangeSimulator),
-        nameof(XPlaneNetworkStatus), nameof(CanEnableXPlaneNetwork),
+        nameof(XPlaneNetworkStatus), nameof(CanEnableXPlaneNetwork), nameof(DefaultModelChoices), nameof(DefaultModelWarning),
         nameof(ShowMsfs2020), nameof(ShowMsfs2024), nameof(ShowModelMatching), nameof(ShowXPlane), nameof(ShowFsx), nameof(ShowFsxSe),
         nameof(ShowP3dV1), nameof(ShowP3dV2), nameof(ShowP3dV3), nameof(ShowP3dV4), nameof(ShowP3dV5), nameof(ShowP3dV6),
         nameof(SimulatorConnections), nameof(PackagesPathLabel), nameof(PackagesPathPlaceholder), nameof(PttBindings),
@@ -171,6 +171,7 @@ public sealed partial class SettingsViewModel : ViewModelBase, IDisposable
         var simulator = models.Simulator;
         var folderName = ModelMatchingService.ModelFolderName(simulator);
         SimulatorName = simulator.DisplayName();
+        DefaultModelChoices = models.Matcher.SelectableModels();
         DefaultModel = models.DefaultModel;
         PackagesPath = models.Installation?.PackagesPathOverride ?? "";
         PackagesInfo = models.Installation?.PackagesPath is { } path
@@ -907,6 +908,24 @@ public sealed partial class SettingsViewModel : ViewModelBase, IDisposable
     [ObservableProperty] private string _scanProgressText = "";
     [ObservableProperty] private double _scanPercent;
     [ObservableProperty] private string? _defaultModel = "";
+    /// <summary>默认模型下拉框的候选：扫描到的模型 + 2024 被动 AI 机。</summary>
+    [ObservableProperty] private IReadOnlyList<string> _defaultModelChoices = [];
+    [ObservableProperty] private string _defaultModelWarning = "";
+
+    partial void OnDefaultModelChanged(string? value) => UpdateDefaultModelWarning();
+    partial void OnDefaultModelChoicesChanged(IReadOnlyList<string> value) => UpdateDefaultModelWarning();
+
+    /// <summary>vPilot 保存时会拦下扫描结果里没有的默认模型；这里只提示，不拦（2024 的被动机就扫描不到）。</summary>
+    private void UpdateDefaultModelWarning()
+    {
+        var model = (DefaultModel ?? "").Trim();
+        DefaultModelWarning = model.Length == 0
+            ? $"留空则使用 {_models.Simulator.DefaultModel()}"
+            : _models.Matcher.InstalledModelCount > 0 && !_models.Matcher.IsInstalled(model)
+              && !model.Equals(_models.Simulator.DefaultModel(), StringComparison.OrdinalIgnoreCase)
+                ? "上次扫描没有找到这个模型，模拟器可能无法生成它"
+                : "";
+    }
     [ObservableProperty] private string _matchTestCallsign = "CES5101";
     [ObservableProperty] private string _matchTestType = "A320";
     [ObservableProperty] private string _matchTestResult = "";
