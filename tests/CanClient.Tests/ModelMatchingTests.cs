@@ -115,6 +115,26 @@ public class ModelMatchingTests : IDisposable
     public void Dispose() => _install.Dispose();
 
     [Fact]
+    public void Msfs2024SmallCessnaFallsBackToC152NotDefault()
+    {
+        // 2024 内置规则里没有 C172，靠同族（C152）兜底；C152 被拉黑后才会掉到默认的 E190
+        var matcher = new ModelMatcher(Data);
+        matcher.SetSimulator(SimulatorType.Msfs2024);
+        matcher.DefaultModel = SimulatorType.Msfs2024.DefaultModel();
+        matcher.GenerateRules(null, raise: false);
+
+        var result = matcher.Match("B1234", "C172");
+        Assert.Equal("Asobo PassiveAircraft C152 Aerobat", result.ModelName);
+        Assert.Equal(4, result.Pass);
+
+        matcher.MarkErroneous("Asobo PassiveAircraft C152 Aerobat");
+        Assert.True(matcher.Match("B1234", "C172").IsDefault);
+
+        Assert.True(ModelMatcher.IsMsfs2024PassiveAircraft("Asobo PassiveAircraft C152 Aerobat"));
+        Assert.Contains("Asobo PassiveAircraft E190", matcher.SelectableModels());
+    }
+
+    [Fact]
     public void DatabaseLoads()
     {
         Assert.True(Data.ModelSpecs.Count > 10000);

@@ -25,9 +25,18 @@
 
     <TextBlock Classes="label" Margin="0,6,0,0" TextWrapping="Wrap" Text="找不到合适的模型时，使用此模型显示航空器" />
     <StackPanel Orientation="Horizontal" Spacing="6">
-      <TextBox Width="280" Classes="mono" Text="{Binding DefaultModel}" />
+      <!-- vPilot 是纯文本框；这里可以直接输入，也可以从扫描到的模型里搜（输入任意片段即可） -->
+      <AutoCompleteBox Width="360" Classes="mono"
+                       Text="{Binding DefaultModel}"
+                       ItemsSource="{Binding DefaultModelChoices}"
+                       FilterMode="ContainsOrdinal"
+                       MinimumPrefixLength="0"
+                       MaxDropDownHeight="240"
+                       PlaceholderText="输入或选择模型 title" />
       <Button Content="重置" Command="{Binding ResetDefaultModelCommand}" />
     </StackPanel>
+    <TextBlock Classes="caption" Text="{Binding DefaultModelWarning}" TextWrapping="Wrap"
+               IsVisible="{Binding DefaultModelWarning, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
 
     <TextBlock Classes="label" Margin="0,6,0,0" TextWrapping="Wrap" Text="{Binding PackagesPathLabel}" />
     <StackPanel Orientation="Horizontal" Spacing="6">

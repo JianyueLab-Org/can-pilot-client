@@ -137,6 +137,22 @@ public sealed class ModelMatcher
 
     public int InstalledModelCount => _installedTitles.Count;
 
+    /// <summary>MSFS 2024 的被动 AI 机（流式下载、扫描不到、但一定存在）。</summary>
+    public static bool IsMsfs2024PassiveAircraft(string title) => Msfs2024PassiveAircraft.Contains(title);
+
+    /// <summary>
+    /// 设置里"默认模型"下拉框的候选：扫描到的所有 title，2024 再加上被动 AI 机，外加当前模拟器的出厂默认。
+    /// vPilot 只有一个文本框，这里给个能搜的列表，免得手敲 title 敲错。
+    /// </summary>
+    public IReadOnlyList<string> SelectableModels()
+    {
+        var titles = new HashSet<string>(_installedTitles, StringComparer.OrdinalIgnoreCase);
+        if (Simulator == SimulatorType.Msfs2024)
+            titles.UnionWith(Msfs2024PassiveAircraft);
+        titles.Add(Simulator.DefaultModel());
+        return titles.OrderBy(t => t, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
     /// <summary>换了模拟器：默认模型和内置规则跟着换。</summary>
     public void SetSimulator(SimulatorType simulator)
     {
