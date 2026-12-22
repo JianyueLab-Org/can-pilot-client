@@ -18,6 +18,27 @@ public class AliasTests
     }
 
     [Fact]
+    public void NestedExpansionKeepsBuiltInCommands()
+    {
+        var aliases = new Aliases(new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".com1" });
+        aliases.Parse(".tw .com1 118.100\n.COM1 unexpected text");
+        Assert.False(aliases.Contains(".com1"));
+        Assert.Equal(".com1 118.100", aliases.Expand(".tw", _ => null));
+    }
+
+    [Theory]
+    [InlineData("$2", ".a A B C", "B C")]
+    [InlineData("$1-$10", ".a 1 2 3 4 5 6 7 8 9 ten", "1-ten")]
+    [InlineData("$1 $2", ".a $2 B", "$2 B")]
+    [InlineData("x $1", ".a", "x")]
+    public void SubstitutesWholeArgumentNumbers(string replacement, string input, string expected)
+    {
+        var aliases = new Aliases();
+        aliases.Parse(".a " + replacement);
+        Assert.Equal(expected, aliases.Expand(input, _ => null));
+    }
+
+    [Fact]
     public void CreatesTemplateButKeepsUserFile()
     {
         var root = Path.Combine(Path.GetTempPath(), "can-alias-" + Guid.NewGuid().ToString("N"));

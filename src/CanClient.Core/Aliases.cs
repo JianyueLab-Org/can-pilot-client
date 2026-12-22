@@ -9,7 +9,8 @@ namespace CanClient.Core;
 /// $1 $2 … 是参数，可以嵌套；结果以“.”开头当命令执行，否则当文字发出。
 /// 内置命令优先，不能被同名的自定义指令顶掉。
 /// </summary>
-public sealed partial class Aliases
+/// <param name="builtIn">内置命令名（带点）。文件里的同名行直接忽略，嵌套展开时也就不会顶掉内置命令。</param>
+public sealed partial class Aliases(IReadOnlySet<string>? builtIn = null)
 {
     private const int MaxLength = 2000;
     private sealed record Alias(int ArgumentCount, string Replacement);
@@ -18,6 +19,9 @@ public sealed partial class Aliases
 
     [GeneratedRegex(@"^(\.\w+)\s+(.+)$")]
     private static partial Regex LineRegex();
+
+    [GeneratedRegex(@"\$([1-9]\d?)(?!\d)")]
+    private static partial Regex ArgumentRegex();
 
     [GeneratedRegex(@"\$([A-Za-z]+\d?)")]
     private static partial Regex VariableRegex();
@@ -54,12 +58,11 @@ public sealed partial class Aliases
         foreach (var raw in text.Split('\n'))
         {
             var match = LineRegex().Match(raw.Trim());
-            if (!match.Success)
+            if (!match.Success || builtIn?.Contains(match.Groups[1].Value) == true)
                 continue;
             var replacement = match.Groups[2].Value;
-            var count = 0;
-            while (replacement.Contains("$" + (count + 1), StringComparison.Ordinal))
-                count++;
+            // 按用到的最大编号算，只写 $2 时也要吃掉前面那个词
+            var count = ArgumentRegex().Matches(replacement).Select(m => int.Parse(m.Groups[1].Value)).DefaultIfEmpty().Max();
             _map[match.Groups[1].Value] = new Alias(count, replacement);
         }
     }
@@ -75,9 +78,9 @@ public sealed partial class Aliases
         {
             if (!_map.TryGetValue(tokens[n], out var alias))
                 continue;
-            var result = alias.Replacement;
-            for (var i = 1; i <= alias.ArgumentCount; i++)
-                result = result.Replace("$" + i, n + i < tokens.Count ? tokens[n + i] : "", StringComparison.Ordinal);
+            var at = n;
+            var result = ArgumentRegex().Replace(alias.Replacement, m =>
+                at + int.Parse(m.Groups[1].Value) is var i && i < tokens.Count ? tokens[i] : "");
             if (--passes <= 0 || result.Length > MaxLength)
                 throw new ArgumentException("自定义指令展开不完或太长，可能引用了自己。");
             tokens.RemoveRange(n, Math.Min(alias.ArgumentCount + 1, tokens.Count - n));

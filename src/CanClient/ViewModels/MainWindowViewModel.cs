@@ -19,7 +19,7 @@ namespace CanClient.ViewModels;
 public sealed partial class MainWindowViewModel : ViewModelBase
 {
     private readonly ClientController _controller;
-    private readonly Aliases _aliases = new();
+    private readonly Aliases _aliases = new(BuiltInCommands);
     private static readonly HashSet<string> BuiltInCommands = new(StringComparer.OrdinalIgnoreCase)
     {
         ".com1", ".com2", ".x", ".xpdr", ".sq", ".chat", ".msg", ".atis", ".metar", ".wallop", ".match", ".clear",
@@ -414,7 +414,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
             return;
         }
         var name = text.Split((char[]?)null, 2)[0];
-        if (!BuiltInCommands.Contains(name) && _aliases.Contains(name))
+        if (_aliases.Contains(name))
         {
             try
             {
