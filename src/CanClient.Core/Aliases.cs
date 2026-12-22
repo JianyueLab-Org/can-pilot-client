@@ -20,10 +20,11 @@ public sealed partial class Aliases(IReadOnlySet<string>? builtIn = null)
     [GeneratedRegex(@"^(\.\w+)\s+(.+)$")]
     private static partial Regex LineRegex();
 
-    [GeneratedRegex(@"\$([1-9]\d?)(?!\d)")]
+    // 不能用 \d：它也匹配全角数字，int.Parse 会抛异常
+    [GeneratedRegex(@"\$([1-9][0-9]?)(?![0-9])")]
     private static partial Regex ArgumentRegex();
 
-    [GeneratedRegex(@"\$([A-Za-z]+\d?)")]
+    [GeneratedRegex(@"\$([A-Za-z]+[0-9]?)")]
     private static partial Regex VariableRegex();
 
     public static string FilePath => Path.Combine(AppPaths.DataDirectory, "Aliases", "Alias.txt");

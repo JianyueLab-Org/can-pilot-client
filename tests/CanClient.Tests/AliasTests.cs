@@ -31,6 +31,8 @@ public class AliasTests
     [InlineData("$1-$10", ".a 1 2 3 4 5 6 7 8 9 ten", "1-ten")]
     [InlineData("$1 $2", ".a $2 B", "$2 B")]
     [InlineData("x $1", ".a", "x")]
+    [InlineData("$1２", ".a B", "B２")]
+    [InlineData("$１", ".a B", "$１ B")]
     public void SubstitutesWholeArgumentNumbers(string replacement, string input, string expected)
     {
         var aliases = new Aliases();
