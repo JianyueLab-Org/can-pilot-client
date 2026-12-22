@@ -167,7 +167,11 @@ python tools/package-xplane-plugin.py --add-only --mac-xpl 路径/mac.xpl --lin-
 
 低配电脑还可在“性能”页降低他机数量和显示距离；不需要他机时关闭渲染。手动指定模拟器可避免不需要的探测连接。
 
-输入 `.help` 查看命令：`.com1` `.com2` `.x` `.chat` `.msg` `.atis` `.metar` `.wallop` `.match` `.clear`。
+输入 `.help` 查看命令：`.com1` `.com2` `.x` `.chat` `.msg` `.atis` `.metar` `.wallop` `.match` `.clear` `.reloadaliases`。
+
+### 自定义指令
+
+写在设置文件同目录的 `Aliases/Alias.txt`（首次启动自动生成，带说明；升级不覆盖），格式与 CAN 管制客户端相同：每行 `.名称 替换文字`，`$1` `$2` 为参数，可用 `$callsign` `$com1` 等变量。改完输入 `.reloadaliases` 生效。内置命令优先。
 
 飞行计划支持两种填写方式：在客户端“飞行计划”窗口内填写提交，或点击窗口顶部“网页版飞行计划 ↗”，自动用默认浏览器打开 https://ceruleanavi.net/pilots/flightplan ，通过 CAN 网站填写和管理。
 
