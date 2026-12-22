@@ -19,6 +19,12 @@ namespace CanClient.ViewModels;
 public sealed partial class MainWindowViewModel : ViewModelBase
 {
     private readonly ClientController _controller;
+    private readonly Aliases _aliases = new(BuiltInCommands);
+    private static readonly HashSet<string> BuiltInCommands = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".com1", ".com2", ".x", ".xpdr", ".sq", ".chat", ".msg", ".atis", ".metar", ".wallop", ".match", ".clear",
+        ".help", ".reloadaliases"
+    };
 
     public MainWindowViewModel(ClientController controller)
     {
@@ -73,6 +79,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         if (controller.Settings.PasswordMigrated)
             AddSystem("旧版本把网络密码明文存在了配置文件里，已经从文件中清除（本次仍可连接）。需要的话可以在设置里勾选“记住密码”。");
         AddSystem("点击“连接”登录网络；输入 .help 查看可用命令。");
+        if (_aliases.Load() is { } aliasProblem)
+            AddError(aliasProblem);
     }
 
     private static void Ui(Action action) => Dispatcher.UIThread.Post(action);
@@ -405,6 +413,19 @@ public sealed partial class MainWindowViewModel : ViewModelBase
             tab.Add(new ChatMessage(MessageKind.System, string.Empty, text));
             return;
         }
+        var name = text.Split((char[]?)null, 2)[0];
+        if (_aliases.Contains(name))
+        {
+            try
+            {
+                text = _aliases.Expand(text, AliasVariable);
+            }
+            catch (ArgumentException e)
+            {
+                AddError(e.Message);
+                return;
+            }
+        }
         if (text.StartsWith('.') && !text.StartsWith(".wallop", StringComparison.OrdinalIgnoreCase))
         {
             HandleCommand(text);
@@ -429,6 +450,21 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         else
             tab.Add(new ChatMessage(MessageKind.Sent, _controller.Callsign, shown));
     }
+
+    /// <summary>自定义指令里的 $变量。取不到返回空串，不认识的返回 null（原样保留）。</summary>
+    private string? AliasVariable(string name) => name switch
+    {
+        "callsign" => _controller.Callsign,
+        "type" => _controller.TypeCode,
+        "com1" => Com1.Frequency.StartsWith('-') ? "" : Com1.Frequency,
+        "com2" => Com2.Frequency.StartsWith('-') ? "" : Com2.Frequency,
+        "squawk" => _controller.Own?.Squawk.ToString("D4") ?? "",
+        "alt" => _controller.Own?.NetworkAltitude.ToString() ?? "",
+        "time" => DateTime.UtcNow.ToString("HHmm") + "Z",
+        "dep" => _controller.Settings.FlightPlan["departure"]?.ToString().ToUpperInvariant() ?? "",
+        "arr" => _controller.Settings.FlightPlan["arrival"]?.ToString().ToUpperInvariant() ?? "",
+        _ => null
+    };
 
     private void HandleCommand(string text)
     {
@@ -484,12 +520,19 @@ public sealed partial class MainWindowViewModel : ViewModelBase
                           $"（{result.Description}，规则来源：{result.Source}{(result.Rule is null ? "" : "，" + result.Rule)}）");
                 break;
             }
+            case "reloadaliases":
+                if (_aliases.Load() is { } aliasProblem)
+                    AddError(aliasProblem);
+                else
+                    AddSystem($"已读取自定义指令 {_aliases.Count} 条（{Aliases.FilePath}）");
+                break;
             case "clear":
                 ClearMessages();
                 break;
             case "help":
                 AddSystem("可用命令：.com1 <频率>  .com2 <频率>  .x <应答机>  .chat <呼号>  .msg <呼号> <内容>  " +
                           ".atis <呼号>  .metar <机场>  .wallop <内容>  .match <呼号> <机型>  .clear");
+                AddSystem($"自定义指令 {_aliases.Count} 条，写在 {Aliases.FilePath}，改完输入 .reloadaliases 生效。");
                 break;
             default:
                 AddError($"未知命令：{text}");
